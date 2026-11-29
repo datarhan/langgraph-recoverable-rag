@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pip install -e .
+      - name: Tests (offline, no API key)
+        run: pytest -q -p no:cacheprovider
+      - name: Eval gate
+        run: python -m ragdemo eval --gate --out "$RUNNER_TEMP/eval.json"
+      - name: Crash and resume
+        run: |
+          python -m ragdemo run --dir "$RUNNER_TEMP/run" --crash-after-write 5 || test $? -eq 70
+          python -m ragdemo run --dir "$RUNNER_TEMP/run" --resume
+          test "$(wc -l < "$RUNNER_TEMP/run/outbox.jsonl")" -eq 30

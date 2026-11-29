@@ -1,0 +1,182 @@
+{
+  "config": {
+    "eval_set": "data/paraphrase_set.jsonl",
+    "provider": "scripted",
+    "k": 5,
+    "degrade": null,
+    "gate": {
+      "hit_at_5": 0.8,
+      "citation_correctness": 0.8
+    }
+  },
+  "summary": {
+    "questions": 10,
+    "answerable": 10,
+    "unanswerable": 0,
+    "hit_at_5": 0.4,
+    "citation_correctness": 0.0,
+    "keyword_match": 0.0,
+    "refusal_correctness": null,
+    "false_refusals": 10,
+    "gate_passed": false
+  },
+  "questions": [
+    {
+      "id": "p01",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "payment-methods",
+        "payment-gateway",
+        "customer-portal",
+        "failed-payments"
+      ],
+      "citations": [],
+      "hit_at_5": false,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p02",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "credit-notes",
+        "expenses",
+        "payment-gateway",
+        "accounting-sync",
+        "plans-and-pricing"
+      ],
+      "citations": [],
+      "hit_at_5": false,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p03",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "payment-methods",
+        "failed-payments",
+        "billing-cycle",
+        "payment-gateway",
+        "taxes-and-vat"
+      ],
+      "citations": [],
+      "hit_at_5": true,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p04",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "email-delivery",
+        "billing-cycle",
+        "payment-methods",
+        "recurring-invoices"
+      ],
+      "citations": [],
+      "hit_at_5": false,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p05",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "webhooks",
+        "api-rate-limits",
+        "single-sign-on"
+      ],
+      "citations": [],
+      "hit_at_5": true,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p06",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "single-sign-on",
+        "password-reset",
+        "security-overview"
+      ],
+      "citations": [],
+      "hit_at_5": false,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p07",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "invoice-templates",
+        "payment-methods",
+        "user-roles",
+        "api-rate-limits"
+      ],
+      "citations": [],
+      "hit_at_5": true,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p08",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "payment-gateway",
+        "payment-methods",
+        "migration-partner-notes"
+      ],
+      "citations": [],
+      "hit_at_5": true,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p09",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "webhooks",
+        "mobile-app",
+        "api-keys",
+        "accounting-sync"
+      ],
+      "citations": [],
+      "hit_at_5": false,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "p10",
+      "answerable": true,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "customers-and-contacts",
+        "accounting-sync"
+      ],
+      "citations": [],
+      "hit_at_5": false,
+      "citation_correct": false,
+      "keyword_match": false,
+      "refusal_correct": null
+    }
+  ]
+}

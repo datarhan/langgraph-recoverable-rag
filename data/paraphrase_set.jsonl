@@ -1,0 +1,10 @@
+{"id": "p01", "question": "For how many days can I try the product without paying?", "answerable": true, "expected_doc_ids": ["free-trial"], "keywords": ["14 days"]}
+{"id": "p02", "question": "Can I get my money back after buying a yearly subscription?", "answerable": true, "expected_doc_ids": ["refunds"], "keywords": ["30 days"]}
+{"id": "p03", "question": "My card was declined. When will you try charging it again?", "answerable": true, "expected_doc_ids": ["failed-payments"], "keywords": ["3, 5 and 7 days"]}
+{"id": "p04", "question": "How do I fix a mistake on a bill I already emailed to a client?", "answerable": true, "expected_doc_ids": ["credit-notes"], "keywords": ["credit note"]}
+{"id": "p05", "question": "Is there a cap on how fast my script can hit your servers?", "answerable": true, "expected_doc_ids": ["api-rate-limits"], "keywords": ["120 requests"]}
+{"id": "p06", "question": "What protects my login if somebody steals my password?", "answerable": true, "expected_doc_ids": ["two-factor-authentication"], "keywords": ["authenticator"]}
+{"id": "p07", "question": "What is an Accountant allowed to do?", "answerable": true, "expected_doc_ids": ["user-roles"], "keywords": ["cannot send invoices"]}
+{"id": "p08", "question": "How quickly does money from a client land in my bank?", "answerable": true, "expected_doc_ids": ["payment-gateway"], "keywords": ["2 business days"]}
+{"id": "p09", "question": "Can overdue clients be nudged automatically?", "answerable": true, "expected_doc_ids": ["payment-reminders"], "keywords": ["7 days after"]}
+{"id": "p10", "question": "How long do you hold on to my records once I close my account?", "answerable": true, "expected_doc_ids": ["data-retention"], "keywords": ["30 days"]}

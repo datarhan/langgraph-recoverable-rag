@@ -1,0 +1,376 @@
+{"seq": 1, "event": "run_start", "run_id": "run-2fddb218b8", "provider": "scripted", "questions": 30}
+{"seq": 2, "event": "step_start", "qid": "q01", "step": "q01:planner"}
+{"seq": 3, "event": "step_done", "qid": "q01", "step": "q01:planner"}
+{"seq": 4, "event": "step_start", "qid": "q01", "step": "q01:retriever"}
+{"seq": 5, "event": "tool_call", "qid": "q01", "step": "q01:retriever", "tool": "search_corpus"}
+{"seq": 6, "event": "step_done", "qid": "q01", "step": "q01:retriever"}
+{"seq": 7, "event": "step_start", "qid": "q01", "step": "q01:answerer"}
+{"seq": 8, "event": "step_done", "qid": "q01", "step": "q01:answerer"}
+{"seq": 9, "event": "step_start", "qid": "q01", "step": "q01:verifier"}
+{"seq": 10, "event": "step_done", "qid": "q01", "step": "q01:verifier"}
+{"seq": 11, "event": "step_start", "qid": "q01", "step": "q01:outbox"}
+{"seq": 12, "event": "write", "qid": "q01", "step": "q01:outbox", "key": "a16dff1186ca95e862bd"}
+{"seq": 13, "event": "step_done", "qid": "q01", "step": "q01:outbox"}
+{"seq": 14, "event": "step_start", "qid": "q02", "step": "q02:planner"}
+{"seq": 15, "event": "step_done", "qid": "q02", "step": "q02:planner"}
+{"seq": 16, "event": "step_start", "qid": "q02", "step": "q02:retriever"}
+{"seq": 17, "event": "tool_call", "qid": "q02", "step": "q02:retriever", "tool": "search_corpus"}
+{"seq": 18, "event": "step_done", "qid": "q02", "step": "q02:retriever"}
+{"seq": 19, "event": "step_start", "qid": "q02", "step": "q02:answerer"}
+{"seq": 20, "event": "step_done", "qid": "q02", "step": "q02:answerer"}
+{"seq": 21, "event": "step_start", "qid": "q02", "step": "q02:verifier"}
+{"seq": 22, "event": "step_done", "qid": "q02", "step": "q02:verifier"}
+{"seq": 23, "event": "step_start", "qid": "q02", "step": "q02:outbox"}
+{"seq": 24, "event": "write", "qid": "q02", "step": "q02:outbox", "key": "ca0065226108ca1a8dce"}
+{"seq": 25, "event": "step_done", "qid": "q02", "step": "q02:outbox"}
+{"seq": 26, "event": "step_start", "qid": "q03", "step": "q03:planner"}
+{"seq": 27, "event": "retry", "qid": "q03", "step": "q03:planner", "provider": "scripted", "attempt": 1, "backoff_s": 0.05, "error": "timeout"}
+{"seq": 28, "event": "step_done", "qid": "q03", "step": "q03:planner"}
+{"seq": 29, "event": "step_start", "qid": "q03", "step": "q03:retriever"}
+{"seq": 30, "event": "tool_call", "qid": "q03", "step": "q03:retriever", "tool": "search_corpus"}
+{"seq": 31, "event": "step_done", "qid": "q03", "step": "q03:retriever"}
+{"seq": 32, "event": "step_start", "qid": "q03", "step": "q03:answerer"}
+{"seq": 33, "event": "step_done", "qid": "q03", "step": "q03:answerer"}
+{"seq": 34, "event": "step_start", "qid": "q03", "step": "q03:verifier"}
+{"seq": 35, "event": "step_done", "qid": "q03", "step": "q03:verifier"}
+{"seq": 36, "event": "step_start", "qid": "q03", "step": "q03:outbox"}
+{"seq": 37, "event": "write", "qid": "q03", "step": "q03:outbox", "key": "1fb342250b0b16086955"}
+{"seq": 38, "event": "step_done", "qid": "q03", "step": "q03:outbox"}
+{"seq": 39, "event": "step_start", "qid": "q04", "step": "q04:planner"}
+{"seq": 40, "event": "step_done", "qid": "q04", "step": "q04:planner"}
+{"seq": 41, "event": "step_start", "qid": "q04", "step": "q04:retriever"}
+{"seq": 42, "event": "tool_call", "qid": "q04", "step": "q04:retriever", "tool": "search_corpus"}
+{"seq": 43, "event": "step_done", "qid": "q04", "step": "q04:retriever"}
+{"seq": 44, "event": "step_start", "qid": "q04", "step": "q04:answerer"}
+{"seq": 45, "event": "step_done", "qid": "q04", "step": "q04:answerer"}
+{"seq": 46, "event": "step_start", "qid": "q04", "step": "q04:verifier"}
+{"seq": 47, "event": "step_done", "qid": "q04", "step": "q04:verifier"}
+{"seq": 48, "event": "step_start", "qid": "q04", "step": "q04:outbox"}
+{"seq": 49, "event": "write", "qid": "q04", "step": "q04:outbox", "key": "445f4c3425fcacc170c8"}
+{"seq": 50, "event": "step_done", "qid": "q04", "step": "q04:outbox"}
+{"seq": 51, "event": "step_start", "qid": "q05", "step": "q05:planner"}
+{"seq": 52, "event": "step_done", "qid": "q05", "step": "q05:planner"}
+{"seq": 53, "event": "step_start", "qid": "q05", "step": "q05:retriever"}
+{"seq": 54, "event": "tool_call", "qid": "q05", "step": "q05:retriever", "tool": "search_corpus"}
+{"seq": 55, "event": "step_done", "qid": "q05", "step": "q05:retriever"}
+{"seq": 56, "event": "step_start", "qid": "q05", "step": "q05:answerer"}
+{"seq": 57, "event": "step_done", "qid": "q05", "step": "q05:answerer"}
+{"seq": 58, "event": "step_start", "qid": "q05", "step": "q05:verifier"}
+{"seq": 59, "event": "step_done", "qid": "q05", "step": "q05:verifier"}
+{"seq": 60, "event": "step_start", "qid": "q05", "step": "q05:outbox"}
+{"seq": 61, "event": "write", "qid": "q05", "step": "q05:outbox", "key": "b7d64c3a290426f6b438"}
+{"seq": 62, "event": "step_done", "qid": "q05", "step": "q05:outbox"}
+{"seq": 63, "event": "step_start", "qid": "q06", "step": "q06:planner"}
+{"seq": 64, "event": "step_done", "qid": "q06", "step": "q06:planner"}
+{"seq": 65, "event": "step_start", "qid": "q06", "step": "q06:retriever"}
+{"seq": 66, "event": "tool_call", "qid": "q06", "step": "q06:retriever", "tool": "search_corpus"}
+{"seq": 67, "event": "step_done", "qid": "q06", "step": "q06:retriever"}
+{"seq": 68, "event": "step_start", "qid": "q06", "step": "q06:answerer"}
+{"seq": 69, "event": "step_done", "qid": "q06", "step": "q06:answerer"}
+{"seq": 70, "event": "step_start", "qid": "q06", "step": "q06:verifier"}
+{"seq": 71, "event": "step_done", "qid": "q06", "step": "q06:verifier"}
+{"seq": 72, "event": "step_start", "qid": "q06", "step": "q06:outbox"}
+{"seq": 73, "event": "write", "qid": "q06", "step": "q06:outbox", "key": "d40eef9a84365a9ad41a"}
+{"seq": 74, "event": "step_done", "qid": "q06", "step": "q06:outbox"}
+{"seq": 75, "event": "step_start", "qid": "q07", "step": "q07:planner"}
+{"seq": 76, "event": "step_done", "qid": "q07", "step": "q07:planner"}
+{"seq": 77, "event": "step_start", "qid": "q07", "step": "q07:retriever"}
+{"seq": 78, "event": "tool_call", "qid": "q07", "step": "q07:retriever", "tool": "search_corpus"}
+{"seq": 79, "event": "step_done", "qid": "q07", "step": "q07:retriever"}
+{"seq": 80, "event": "step_start", "qid": "q07", "step": "q07:answerer"}
+{"seq": 81, "event": "retry", "qid": "q07", "step": "q07:answerer", "provider": "scripted", "attempt": 1, "backoff_s": 0.05, "error": "timeout"}
+{"seq": 82, "event": "retry", "qid": "q07", "step": "q07:answerer", "provider": "scripted", "attempt": 2, "backoff_s": 0.1, "error": "timeout"}
+{"seq": 83, "event": "fallback", "qid": "q07", "step": "q07:answerer", "from": "scripted", "to": "scripted-fallback", "reason": "timeout on all 3 attempts"}
+{"seq": 84, "event": "step_done", "qid": "q07", "step": "q07:answerer"}
+{"seq": 85, "event": "step_start", "qid": "q07", "step": "q07:verifier"}
+{"seq": 86, "event": "step_done", "qid": "q07", "step": "q07:verifier"}
+{"seq": 87, "event": "step_start", "qid": "q07", "step": "q07:outbox"}
+{"seq": 88, "event": "write", "qid": "q07", "step": "q07:outbox", "key": "787dcca970dc68a6a270"}
+{"seq": 89, "event": "step_done", "qid": "q07", "step": "q07:outbox"}
+{"seq": 90, "event": "step_start", "qid": "q08", "step": "q08:planner"}
+{"seq": 91, "event": "step_done", "qid": "q08", "step": "q08:planner"}
+{"seq": 92, "event": "step_start", "qid": "q08", "step": "q08:retriever"}
+{"seq": 93, "event": "tool_call", "qid": "q08", "step": "q08:retriever", "tool": "search_corpus"}
+{"seq": 94, "event": "step_done", "qid": "q08", "step": "q08:retriever"}
+{"seq": 95, "event": "step_start", "qid": "q08", "step": "q08:answerer"}
+{"seq": 96, "event": "step_done", "qid": "q08", "step": "q08:answerer"}
+{"seq": 97, "event": "step_start", "qid": "q08", "step": "q08:verifier"}
+{"seq": 98, "event": "step_done", "qid": "q08", "step": "q08:verifier"}
+{"seq": 99, "event": "step_start", "qid": "q08", "step": "q08:outbox"}
+{"seq": 100, "event": "write", "qid": "q08", "step": "q08:outbox", "key": "74426daf857036c7d93d"}
+{"seq": 101, "event": "step_done", "qid": "q08", "step": "q08:outbox"}
+{"seq": 102, "event": "step_start", "qid": "q09", "step": "q09:planner"}
+{"seq": 103, "event": "step_done", "qid": "q09", "step": "q09:planner"}
+{"seq": 104, "event": "step_start", "qid": "q09", "step": "q09:retriever"}
+{"seq": 105, "event": "tool_call", "qid": "q09", "step": "q09:retriever", "tool": "search_corpus"}
+{"seq": 106, "event": "step_done", "qid": "q09", "step": "q09:retriever"}
+{"seq": 107, "event": "step_start", "qid": "q09", "step": "q09:answerer"}
+{"seq": 108, "event": "step_done", "qid": "q09", "step": "q09:answerer"}
+{"seq": 109, "event": "step_start", "qid": "q09", "step": "q09:verifier"}
+{"seq": 110, "event": "step_done", "qid": "q09", "step": "q09:verifier"}
+{"seq": 111, "event": "step_start", "qid": "q09", "step": "q09:outbox"}
+{"seq": 112, "event": "write", "qid": "q09", "step": "q09:outbox", "key": "cd4bd3e7d12e32e5ebb7"}
+{"seq": 113, "event": "step_done", "qid": "q09", "step": "q09:outbox"}
+{"seq": 114, "event": "step_start", "qid": "q10", "step": "q10:planner"}
+{"seq": 115, "event": "step_done", "qid": "q10", "step": "q10:planner"}
+{"seq": 116, "event": "step_start", "qid": "q10", "step": "q10:retriever"}
+{"seq": 117, "event": "tool_call", "qid": "q10", "step": "q10:retriever", "tool": "search_corpus"}
+{"seq": 118, "event": "step_done", "qid": "q10", "step": "q10:retriever"}
+{"seq": 119, "event": "step_start", "qid": "q10", "step": "q10:answerer"}
+{"seq": 120, "event": "step_done", "qid": "q10", "step": "q10:answerer"}
+{"seq": 121, "event": "step_start", "qid": "q10", "step": "q10:verifier"}
+{"seq": 122, "event": "step_done", "qid": "q10", "step": "q10:verifier"}
+{"seq": 123, "event": "step_start", "qid": "q10", "step": "q10:outbox"}
+{"seq": 124, "event": "write", "qid": "q10", "step": "q10:outbox", "key": "139ea8eacecbc63520ab"}
+{"seq": 125, "event": "step_done", "qid": "q10", "step": "q10:outbox"}
+{"seq": 126, "event": "step_start", "qid": "q11", "step": "q11:planner"}
+{"seq": 127, "event": "step_done", "qid": "q11", "step": "q11:planner"}
+{"seq": 128, "event": "step_start", "qid": "q11", "step": "q11:retriever"}
+{"seq": 129, "event": "tool_call", "qid": "q11", "step": "q11:retriever", "tool": "search_corpus"}
+{"seq": 130, "event": "step_done", "qid": "q11", "step": "q11:retriever"}
+{"seq": 131, "event": "step_start", "qid": "q11", "step": "q11:answerer"}
+{"seq": 132, "event": "schema_reject", "qid": "q11", "step": "q11:answerer", "provider": "scripted", "error": "not JSON: Expecting value"}
+{"seq": 133, "event": "repair", "qid": "q11", "step": "q11:answerer", "provider": "scripted", "attempt": 1}
+{"seq": 134, "event": "step_done", "qid": "q11", "step": "q11:answerer"}
+{"seq": 135, "event": "step_start", "qid": "q11", "step": "q11:verifier"}
+{"seq": 136, "event": "step_done", "qid": "q11", "step": "q11:verifier"}
+{"seq": 137, "event": "step_start", "qid": "q11", "step": "q11:outbox"}
+{"seq": 138, "event": "write", "qid": "q11", "step": "q11:outbox", "key": "260b109b2c1286f654c7"}
+{"seq": 139, "event": "step_done", "qid": "q11", "step": "q11:outbox"}
+{"seq": 140, "event": "step_start", "qid": "q12", "step": "q12:planner"}
+{"seq": 141, "event": "step_done", "qid": "q12", "step": "q12:planner"}
+{"seq": 142, "event": "step_start", "qid": "q12", "step": "q12:retriever"}
+{"seq": 143, "event": "tool_call", "qid": "q12", "step": "q12:retriever", "tool": "search_corpus"}
+{"seq": 144, "event": "step_done", "qid": "q12", "step": "q12:retriever"}
+{"seq": 145, "event": "step_start", "qid": "q12", "step": "q12:answerer"}
+{"seq": 146, "event": "step_done", "qid": "q12", "step": "q12:answerer"}
+{"seq": 147, "event": "step_start", "qid": "q12", "step": "q12:verifier"}
+{"seq": 148, "event": "step_done", "qid": "q12", "step": "q12:verifier"}
+{"seq": 149, "event": "step_start", "qid": "q12", "step": "q12:outbox"}
+{"seq": 150, "event": "write", "qid": "q12", "step": "q12:outbox", "key": "ca767196fc8dadf7bda5"}
+{"seq": 151, "event": "step_done", "qid": "q12", "step": "q12:outbox"}
+{"seq": 152, "event": "step_start", "qid": "q13", "step": "q13:planner"}
+{"seq": 153, "event": "step_done", "qid": "q13", "step": "q13:planner"}
+{"seq": 154, "event": "step_start", "qid": "q13", "step": "q13:retriever"}
+{"seq": 155, "event": "tool_call", "qid": "q13", "step": "q13:retriever", "tool": "search_corpus"}
+{"seq": 156, "event": "step_done", "qid": "q13", "step": "q13:retriever"}
+{"seq": 157, "event": "step_start", "qid": "q13", "step": "q13:answerer"}
+{"seq": 158, "event": "step_done", "qid": "q13", "step": "q13:answerer"}
+{"seq": 159, "event": "step_start", "qid": "q13", "step": "q13:verifier"}
+{"seq": 160, "event": "step_done", "qid": "q13", "step": "q13:verifier"}
+{"seq": 161, "event": "step_start", "qid": "q13", "step": "q13:outbox"}
+{"seq": 162, "event": "write", "qid": "q13", "step": "q13:outbox", "key": "b6c75b65f83d03b2ada3"}
+{"seq": 163, "event": "step_done", "qid": "q13", "step": "q13:outbox"}
+{"seq": 164, "event": "step_start", "qid": "q14", "step": "q14:planner"}
+{"seq": 165, "event": "step_done", "qid": "q14", "step": "q14:planner"}
+{"seq": 166, "event": "step_start", "qid": "q14", "step": "q14:retriever"}
+{"seq": 167, "event": "tool_call", "qid": "q14", "step": "q14:retriever", "tool": "search_corpus"}
+{"seq": 168, "event": "step_done", "qid": "q14", "step": "q14:retriever"}
+{"seq": 169, "event": "step_start", "qid": "q14", "step": "q14:answerer"}
+{"seq": 170, "event": "step_done", "qid": "q14", "step": "q14:answerer"}
+{"seq": 171, "event": "step_start", "qid": "q14", "step": "q14:verifier"}
+{"seq": 172, "event": "step_done", "qid": "q14", "step": "q14:verifier"}
+{"seq": 173, "event": "step_start", "qid": "q14", "step": "q14:outbox"}
+{"seq": 174, "event": "write", "qid": "q14", "step": "q14:outbox", "key": "3b5eeae877891ebcb75f"}
+{"seq": 175, "event": "step_done", "qid": "q14", "step": "q14:outbox"}
+{"seq": 176, "event": "step_start", "qid": "q15", "step": "q15:planner"}
+{"seq": 177, "event": "schema_reject", "qid": "q15", "step": "q15:planner", "provider": "scripted", "error": "tool_call.k: Input should be a valid integer"}
+{"seq": 178, "event": "repair", "qid": "q15", "step": "q15:planner", "provider": "scripted", "attempt": 1}
+{"seq": 179, "event": "step_done", "qid": "q15", "step": "q15:planner"}
+{"seq": 180, "event": "step_start", "qid": "q15", "step": "q15:retriever"}
+{"seq": 181, "event": "tool_call", "qid": "q15", "step": "q15:retriever", "tool": "search_corpus"}
+{"seq": 182, "event": "step_done", "qid": "q15", "step": "q15:retriever"}
+{"seq": 183, "event": "step_start", "qid": "q15", "step": "q15:answerer"}
+{"seq": 184, "event": "step_done", "qid": "q15", "step": "q15:answerer"}
+{"seq": 185, "event": "step_start", "qid": "q15", "step": "q15:verifier"}
+{"seq": 186, "event": "step_done", "qid": "q15", "step": "q15:verifier"}
+{"seq": 187, "event": "step_start", "qid": "q15", "step": "q15:outbox"}
+{"seq": 188, "event": "write", "qid": "q15", "step": "q15:outbox", "key": "2e5fbc66c4bf838552de"}
+{"seq": 189, "event": "step_done", "qid": "q15", "step": "q15:outbox"}
+{"seq": 190, "event": "step_start", "qid": "q16", "step": "q16:planner"}
+{"seq": 191, "event": "step_done", "qid": "q16", "step": "q16:planner"}
+{"seq": 192, "event": "step_start", "qid": "q16", "step": "q16:retriever"}
+{"seq": 193, "event": "tool_call", "qid": "q16", "step": "q16:retriever", "tool": "search_corpus"}
+{"seq": 194, "event": "step_done", "qid": "q16", "step": "q16:retriever"}
+{"seq": 195, "event": "step_start", "qid": "q16", "step": "q16:answerer"}
+{"seq": 196, "event": "step_done", "qid": "q16", "step": "q16:answerer"}
+{"seq": 197, "event": "step_start", "qid": "q16", "step": "q16:verifier"}
+{"seq": 198, "event": "step_done", "qid": "q16", "step": "q16:verifier"}
+{"seq": 199, "event": "step_start", "qid": "q16", "step": "q16:outbox"}
+{"seq": 200, "event": "write", "qid": "q16", "step": "q16:outbox", "key": "b4f5c55da431b56cb561"}
+{"seq": 201, "event": "step_done", "qid": "q16", "step": "q16:outbox"}
+{"seq": 202, "event": "step_start", "qid": "q17", "step": "q17:planner"}
+{"seq": 203, "event": "step_done", "qid": "q17", "step": "q17:planner"}
+{"seq": 204, "event": "step_start", "qid": "q17", "step": "q17:retriever"}
+{"seq": 205, "event": "tool_call", "qid": "q17", "step": "q17:retriever", "tool": "search_corpus"}
+{"seq": 206, "event": "step_done", "qid": "q17", "step": "q17:retriever"}
+{"seq": 207, "event": "step_start", "qid": "q17", "step": "q17:answerer"}
+{"seq": 208, "event": "step_done", "qid": "q17", "step": "q17:answerer"}
+{"seq": 209, "event": "step_start", "qid": "q17", "step": "q17:verifier"}
+{"seq": 210, "event": "step_done", "qid": "q17", "step": "q17:verifier"}
+{"seq": 211, "event": "step_start", "qid": "q17", "step": "q17:outbox"}
+{"seq": 212, "event": "write", "qid": "q17", "step": "q17:outbox", "key": "914e6565a5a8f007b181"}
+{"seq": 213, "event": "step_done", "qid": "q17", "step": "q17:outbox"}
+{"seq": 214, "event": "step_start", "qid": "q18", "step": "q18:planner"}
+{"seq": 215, "event": "step_done", "qid": "q18", "step": "q18:planner"}
+{"seq": 216, "event": "step_start", "qid": "q18", "step": "q18:retriever"}
+{"seq": 217, "event": "tool_call", "qid": "q18", "step": "q18:retriever", "tool": "search_corpus"}
+{"seq": 218, "event": "step_done", "qid": "q18", "step": "q18:retriever"}
+{"seq": 219, "event": "step_start", "qid": "q18", "step": "q18:answerer"}
+{"seq": 220, "event": "step_done", "qid": "q18", "step": "q18:answerer"}
+{"seq": 221, "event": "step_start", "qid": "q18", "step": "q18:verifier"}
+{"seq": 222, "event": "step_done", "qid": "q18", "step": "q18:verifier"}
+{"seq": 223, "event": "step_start", "qid": "q18", "step": "q18:outbox"}
+{"seq": 224, "event": "write", "qid": "q18", "step": "q18:outbox", "key": "1782a67394129ffb147e"}
+{"seq": 225, "event": "step_done", "qid": "q18", "step": "q18:outbox"}
+{"seq": 226, "event": "step_start", "qid": "q19", "step": "q19:planner"}
+{"seq": 227, "event": "step_done", "qid": "q19", "step": "q19:planner"}
+{"seq": 228, "event": "step_start", "qid": "q19", "step": "q19:retriever"}
+{"seq": 229, "event": "tool_call", "qid": "q19", "step": "q19:retriever", "tool": "search_corpus"}
+{"seq": 230, "event": "step_done", "qid": "q19", "step": "q19:retriever"}
+{"seq": 231, "event": "step_start", "qid": "q19", "step": "q19:answerer"}
+{"seq": 232, "event": "schema_reject", "qid": "q19", "step": "q19:answerer", "provider": "scripted", "error": "not JSON: Expecting value"}
+{"seq": 233, "event": "repair", "qid": "q19", "step": "q19:answerer", "provider": "scripted", "attempt": 1}
+{"seq": 234, "event": "schema_reject", "qid": "q19", "step": "q19:answerer", "provider": "scripted", "error": "not JSON: Expecting value"}
+{"seq": 235, "event": "repair", "qid": "q19", "step": "q19:answerer", "provider": "scripted", "attempt": 2}
+{"seq": 236, "event": "schema_reject", "qid": "q19", "step": "q19:answerer", "provider": "scripted", "error": "not JSON: Expecting value"}
+{"seq": 237, "event": "fallback", "qid": "q19", "step": "q19:answerer", "from": "scripted", "to": "scripted-fallback", "reason": "output still invalid after 2 repairs"}
+{"seq": 238, "event": "step_done", "qid": "q19", "step": "q19:answerer"}
+{"seq": 239, "event": "step_start", "qid": "q19", "step": "q19:verifier"}
+{"seq": 240, "event": "step_done", "qid": "q19", "step": "q19:verifier"}
+{"seq": 241, "event": "step_start", "qid": "q19", "step": "q19:outbox"}
+{"seq": 242, "event": "write", "qid": "q19", "step": "q19:outbox", "key": "2f21ffbc8f17a10c29ec"}
+{"seq": 243, "event": "step_done", "qid": "q19", "step": "q19:outbox"}
+{"seq": 244, "event": "step_start", "qid": "q20", "step": "q20:planner"}
+{"seq": 245, "event": "step_done", "qid": "q20", "step": "q20:planner"}
+{"seq": 246, "event": "step_start", "qid": "q20", "step": "q20:retriever"}
+{"seq": 247, "event": "tool_call", "qid": "q20", "step": "q20:retriever", "tool": "search_corpus"}
+{"seq": 248, "event": "step_done", "qid": "q20", "step": "q20:retriever"}
+{"seq": 249, "event": "step_start", "qid": "q20", "step": "q20:answerer"}
+{"seq": 250, "event": "step_done", "qid": "q20", "step": "q20:answerer"}
+{"seq": 251, "event": "step_start", "qid": "q20", "step": "q20:verifier"}
+{"seq": 252, "event": "step_done", "qid": "q20", "step": "q20:verifier"}
+{"seq": 253, "event": "step_start", "qid": "q20", "step": "q20:outbox"}
+{"seq": 254, "event": "write", "qid": "q20", "step": "q20:outbox", "key": "224a7014ed9d33103bca"}
+{"seq": 255, "event": "step_done", "qid": "q20", "step": "q20:outbox"}
+{"seq": 256, "event": "step_start", "qid": "q21", "step": "q21:planner"}
+{"seq": 257, "event": "step_done", "qid": "q21", "step": "q21:planner"}
+{"seq": 258, "event": "step_start", "qid": "q21", "step": "q21:retriever"}
+{"seq": 259, "event": "tool_call", "qid": "q21", "step": "q21:retriever", "tool": "search_corpus"}
+{"seq": 260, "event": "step_done", "qid": "q21", "step": "q21:retriever"}
+{"seq": 261, "event": "step_start", "qid": "q21", "step": "q21:answerer"}
+{"seq": 262, "event": "step_done", "qid": "q21", "step": "q21:answerer"}
+{"seq": 263, "event": "step_start", "qid": "q21", "step": "q21:verifier"}
+{"seq": 264, "event": "step_done", "qid": "q21", "step": "q21:verifier"}
+{"seq": 265, "event": "step_start", "qid": "q21", "step": "q21:outbox"}
+{"seq": 266, "event": "write", "qid": "q21", "step": "q21:outbox", "key": "af7ff77fa6e8bcb4ad91"}
+{"seq": 267, "event": "step_done", "qid": "q21", "step": "q21:outbox"}
+{"seq": 268, "event": "step_start", "qid": "q22", "step": "q22:planner"}
+{"seq": 269, "event": "step_done", "qid": "q22", "step": "q22:planner"}
+{"seq": 270, "event": "step_start", "qid": "q22", "step": "q22:retriever"}
+{"seq": 271, "event": "tool_call", "qid": "q22", "step": "q22:retriever", "tool": "search_corpus"}
+{"seq": 272, "event": "step_done", "qid": "q22", "step": "q22:retriever"}
+{"seq": 273, "event": "step_start", "qid": "q22", "step": "q22:answerer"}
+{"seq": 274, "event": "step_done", "qid": "q22", "step": "q22:answerer"}
+{"seq": 275, "event": "step_start", "qid": "q22", "step": "q22:verifier"}
+{"seq": 276, "event": "step_done", "qid": "q22", "step": "q22:verifier"}
+{"seq": 277, "event": "step_start", "qid": "q22", "step": "q22:outbox"}
+{"seq": 278, "event": "write", "qid": "q22", "step": "q22:outbox", "key": "5123044379042c4a9a67"}
+{"seq": 279, "event": "step_done", "qid": "q22", "step": "q22:outbox"}
+{"seq": 280, "event": "step_start", "qid": "q23", "step": "q23:planner"}
+{"seq": 281, "event": "step_done", "qid": "q23", "step": "q23:planner"}
+{"seq": 282, "event": "step_start", "qid": "q23", "step": "q23:retriever"}
+{"seq": 283, "event": "tool_call", "qid": "q23", "step": "q23:retriever", "tool": "search_corpus"}
+{"seq": 284, "event": "step_done", "qid": "q23", "step": "q23:retriever"}
+{"seq": 285, "event": "step_start", "qid": "q23", "step": "q23:answerer"}
+{"seq": 286, "event": "step_done", "qid": "q23", "step": "q23:answerer"}
+{"seq": 287, "event": "step_start", "qid": "q23", "step": "q23:verifier"}
+{"seq": 288, "event": "step_done", "qid": "q23", "step": "q23:verifier"}
+{"seq": 289, "event": "step_start", "qid": "q23", "step": "q23:outbox"}
+{"seq": 290, "event": "write", "qid": "q23", "step": "q23:outbox", "key": "77149d828b80ba1541b0"}
+{"seq": 291, "event": "step_done", "qid": "q23", "step": "q23:outbox"}
+{"seq": 292, "event": "step_start", "qid": "q24", "step": "q24:planner"}
+{"seq": 293, "event": "step_done", "qid": "q24", "step": "q24:planner"}
+{"seq": 294, "event": "step_start", "qid": "q24", "step": "q24:retriever"}
+{"seq": 295, "event": "tool_call", "qid": "q24", "step": "q24:retriever", "tool": "search_corpus"}
+{"seq": 296, "event": "step_done", "qid": "q24", "step": "q24:retriever"}
+{"seq": 297, "event": "step_start", "qid": "q24", "step": "q24:answerer"}
+{"seq": 298, "event": "step_done", "qid": "q24", "step": "q24:answerer"}
+{"seq": 299, "event": "step_start", "qid": "q24", "step": "q24:verifier"}
+{"seq": 300, "event": "step_done", "qid": "q24", "step": "q24:verifier"}
+{"seq": 301, "event": "step_start", "qid": "q24", "step": "q24:outbox"}
+{"seq": 302, "event": "write", "qid": "q24", "step": "q24:outbox", "key": "03c1608244518ec3f115"}
+{"seq": 303, "event": "step_done", "qid": "q24", "step": "q24:outbox"}
+{"seq": 304, "event": "step_start", "qid": "q25", "step": "q25:planner"}
+{"seq": 305, "event": "step_done", "qid": "q25", "step": "q25:planner"}
+{"seq": 306, "event": "step_start", "qid": "q25", "step": "q25:retriever"}
+{"seq": 307, "event": "tool_call", "qid": "q25", "step": "q25:retriever", "tool": "search_corpus"}
+{"seq": 308, "event": "step_done", "qid": "q25", "step": "q25:retriever"}
+{"seq": 309, "event": "step_start", "qid": "q25", "step": "q25:answerer"}
+{"seq": 310, "event": "step_done", "qid": "q25", "step": "q25:answerer"}
+{"seq": 311, "event": "step_start", "qid": "q25", "step": "q25:verifier"}
+{"seq": 312, "event": "step_done", "qid": "q25", "step": "q25:verifier"}
+{"seq": 313, "event": "step_start", "qid": "q25", "step": "q25:outbox"}
+{"seq": 314, "event": "write", "qid": "q25", "step": "q25:outbox", "key": "cf8793fee196efaa8e54"}
+{"seq": 315, "event": "step_done", "qid": "q25", "step": "q25:outbox"}
+{"seq": 316, "event": "step_start", "qid": "q26", "step": "q26:planner"}
+{"seq": 317, "event": "step_done", "qid": "q26", "step": "q26:planner"}
+{"seq": 318, "event": "step_start", "qid": "q26", "step": "q26:retriever"}
+{"seq": 319, "event": "tool_call", "qid": "q26", "step": "q26:retriever", "tool": "search_corpus"}
+{"seq": 320, "event": "step_done", "qid": "q26", "step": "q26:retriever"}
+{"seq": 321, "event": "step_start", "qid": "q26", "step": "q26:answerer"}
+{"seq": 322, "event": "step_done", "qid": "q26", "step": "q26:answerer"}
+{"seq": 323, "event": "step_start", "qid": "q26", "step": "q26:verifier"}
+{"seq": 324, "event": "step_done", "qid": "q26", "step": "q26:verifier"}
+{"seq": 325, "event": "step_start", "qid": "q26", "step": "q26:outbox"}
+{"seq": 326, "event": "write", "qid": "q26", "step": "q26:outbox", "key": "43f434bedeac994720fa"}
+{"seq": 327, "event": "step_done", "qid": "q26", "step": "q26:outbox"}
+{"seq": 328, "event": "step_start", "qid": "q27", "step": "q27:planner"}
+{"seq": 329, "event": "step_done", "qid": "q27", "step": "q27:planner"}
+{"seq": 330, "event": "step_start", "qid": "q27", "step": "q27:retriever"}
+{"seq": 331, "event": "tool_call", "qid": "q27", "step": "q27:retriever", "tool": "search_corpus"}
+{"seq": 332, "event": "step_done", "qid": "q27", "step": "q27:retriever"}
+{"seq": 333, "event": "step_start", "qid": "q27", "step": "q27:answerer"}
+{"seq": 334, "event": "step_done", "qid": "q27", "step": "q27:answerer"}
+{"seq": 335, "event": "step_start", "qid": "q27", "step": "q27:verifier"}
+{"seq": 336, "event": "step_done", "qid": "q27", "step": "q27:verifier"}
+{"seq": 337, "event": "step_start", "qid": "q27", "step": "q27:outbox"}
+{"seq": 338, "event": "write", "qid": "q27", "step": "q27:outbox", "key": "4208a2f7e11acbe27684"}
+{"seq": 339, "event": "step_done", "qid": "q27", "step": "q27:outbox"}
+{"seq": 340, "event": "step_start", "qid": "q28", "step": "q28:planner"}
+{"seq": 341, "event": "step_done", "qid": "q28", "step": "q28:planner"}
+{"seq": 342, "event": "step_start", "qid": "q28", "step": "q28:retriever"}
+{"seq": 343, "event": "tool_call", "qid": "q28", "step": "q28:retriever", "tool": "search_corpus"}
+{"seq": 344, "event": "step_done", "qid": "q28", "step": "q28:retriever"}
+{"seq": 345, "event": "step_start", "qid": "q28", "step": "q28:answerer"}
+{"seq": 346, "event": "step_done", "qid": "q28", "step": "q28:answerer"}
+{"seq": 347, "event": "step_start", "qid": "q28", "step": "q28:verifier"}
+{"seq": 348, "event": "step_done", "qid": "q28", "step": "q28:verifier"}
+{"seq": 349, "event": "step_start", "qid": "q28", "step": "q28:outbox"}
+{"seq": 350, "event": "write", "qid": "q28", "step": "q28:outbox", "key": "1b6eec9c2139827a5d1b"}
+{"seq": 351, "event": "step_done", "qid": "q28", "step": "q28:outbox"}
+{"seq": 352, "event": "step_start", "qid": "q29", "step": "q29:planner"}
+{"seq": 353, "event": "step_done", "qid": "q29", "step": "q29:planner"}
+{"seq": 354, "event": "step_start", "qid": "q29", "step": "q29:retriever"}
+{"seq": 355, "event": "tool_call", "qid": "q29", "step": "q29:retriever", "tool": "search_corpus"}
+{"seq": 356, "event": "step_done", "qid": "q29", "step": "q29:retriever"}
+{"seq": 357, "event": "step_start", "qid": "q29", "step": "q29:answerer"}
+{"seq": 358, "event": "step_done", "qid": "q29", "step": "q29:answerer"}
+{"seq": 359, "event": "step_start", "qid": "q29", "step": "q29:verifier"}
+{"seq": 360, "event": "step_done", "qid": "q29", "step": "q29:verifier"}
+{"seq": 361, "event": "step_start", "qid": "q29", "step": "q29:outbox"}
+{"seq": 362, "event": "write", "qid": "q29", "step": "q29:outbox", "key": "76f4854020eab96ea9bf"}
+{"seq": 363, "event": "step_done", "qid": "q29", "step": "q29:outbox"}
+{"seq": 364, "event": "step_start", "qid": "q30", "step": "q30:planner"}
+{"seq": 365, "event": "step_done", "qid": "q30", "step": "q30:planner"}
+{"seq": 366, "event": "step_start", "qid": "q30", "step": "q30:retriever"}
+{"seq": 367, "event": "tool_call", "qid": "q30", "step": "q30:retriever", "tool": "search_corpus"}
+{"seq": 368, "event": "step_done", "qid": "q30", "step": "q30:retriever"}
+{"seq": 369, "event": "step_start", "qid": "q30", "step": "q30:answerer"}
+{"seq": 370, "event": "step_done", "qid": "q30", "step": "q30:answerer"}
+{"seq": 371, "event": "step_start", "qid": "q30", "step": "q30:verifier"}
+{"seq": 372, "event": "step_done", "qid": "q30", "step": "q30:verifier"}
+{"seq": 373, "event": "step_start", "qid": "q30", "step": "q30:outbox"}
+{"seq": 374, "event": "write", "qid": "q30", "step": "q30:outbox", "key": "0e9afe24db6fe266e6ca"}
+{"seq": 375, "event": "step_done", "qid": "q30", "step": "q30:outbox"}
+{"seq": 376, "event": "run_done", "completed": 30, "failed": 0}

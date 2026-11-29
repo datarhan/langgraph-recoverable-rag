@@ -1,0 +1,107 @@
+"""Offline eval: run every question through the graph and score the result."""
+import json
+import tempfile
+from pathlib import Path
+
+from ragdemo.paths import ROOT
+from ragdemo.pipeline import answer_question, build_deps
+
+GATE = {"hit_at_5": 0.8, "citation_correctness": 0.8}
+K = 5
+
+
+def load_questions(path: Path) -> list[dict]:
+    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def score_question(row: dict, result: dict) -> dict:
+    retrieved_docs = list(dict.fromkeys(chunk_id.split("#")[0] for chunk_id in result["retrieved"]))
+    scored = {"id": row["id"], "answerable": row["answerable"], "status": result["status"],
+              "retrieved_doc_ids": retrieved_docs, "citations": result["citations"],
+              "hit_at_5": None, "citation_correct": None, "keyword_match": None, "refusal_correct": None}
+    if row["answerable"]:
+        expected = set(row["expected_doc_ids"])
+        answer = result["answer"].lower()
+        scored["hit_at_5"] = bool(expected & set(retrieved_docs))
+        scored["citation_correct"] = (result["status"] == "answered"
+                                      and set(result["citations"]) <= expected)
+        scored["keyword_match"] = all(k.lower() in answer for k in row["keywords"])
+    else:
+        scored["refusal_correct"] = result["status"] == "refused"
+    return scored
+
+
+def run_eval(provider, eval_set: Path, degrade: str | None = None) -> dict:
+    """Return the report dict. The index lives in a temporary folder that is removed after."""
+    rows = load_questions(eval_set)
+    with tempfile.TemporaryDirectory(prefix="ragdemo-eval-") as workdir:
+        deps = build_deps(Path(workdir), provider, degrade=degrade)
+        scored = [score_question(row, answer_question(deps, row["id"], row["question"])) for row in rows]
+
+    answerable = [s for s in scored if s["answerable"]]
+    unanswerable = [s for s in scored if not s["answerable"]]
+
+    def share(items: list[dict], key: str) -> float | None:
+        return round(sum(bool(i[key]) for i in items) / len(items), 3) if items else None
+
+    summary = {
+        "questions": len(scored),
+        "answerable": len(answerable),
+        "unanswerable": len(unanswerable),
+        "hit_at_5": share(answerable, "hit_at_5"),
+        "citation_correctness": share(answerable, "citation_correct"),
+        "keyword_match": share(answerable, "keyword_match"),
+        "refusal_correctness": share(unanswerable, "refusal_correct"),
+        "false_refusals": sum(s["status"] == "refused" for s in answerable),
+    }
+    summary["gate_passed"] = all((summary[metric] or 0) >= floor for metric, floor in GATE.items())
+    return {
+        "config": {"eval_set": _display_path(eval_set), "provider": provider.name, "k": K,
+                   "degrade": degrade, "gate": GATE},
+        "summary": summary,
+        "questions": scored,
+    }
+
+
+def _display_path(path: Path) -> str:
+    """Path relative to the repository when possible, so reports do not depend on the machine."""
+    try:
+        return Path(path).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
+def to_markdown(report: dict) -> str:
+    s, c = report["summary"], report["config"]
+    mark = {True: "yes", False: "NO", None: "-"}
+    lines = [
+        "# Eval report",
+        "",
+        f"Set: `{c['eval_set']}`. Provider: `{c['provider']}`. Top k: {c['k']}. "
+        f"Degrade: {c['degrade'] or 'none'}.",
+        "",
+        "The provider is scripted and the data synthetic unless the line above says otherwise.",
+        "",
+        "| Metric | Value | Counted over |",
+        "| --- | --- | --- |",
+        f"| Questions | {s['questions']} | {s['answerable']} answerable, {s['unanswerable']} unanswerable |",
+        f"| hit@5 | {s['hit_at_5']} | answerable questions |",
+        f"| Citation correctness | {s['citation_correctness']} | answerable questions |",
+        f"| Keyword match | {s['keyword_match']} | answerable questions |",
+        f"| Refusal correctness | {s['refusal_correctness']} | unanswerable questions |",
+        f"| False refusals | {s['false_refusals']} | answerable questions |",
+        "",
+        f"Gate (hit@5 >= {c['gate']['hit_at_5']}, citation correctness >= "
+        f"{c['gate']['citation_correctness']}): **{'passed' if s['gate_passed'] else 'FAILED'}**",
+        "",
+        "## Per question",
+        "",
+        "| Id | Answerable | Status | hit@5 | Citation | Keywords | Refusal | Cited |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for q in report["questions"]:
+        lines.append(
+            f"| {q['id']} | {mark[q['answerable']].lower()} | {q['status']} | {mark[q['hit_at_5']]} "
+            f"| {mark[q['citation_correct']]} | {mark[q['keyword_match']]} "
+            f"| {mark[q['refusal_correct']]} | {', '.join(q['citations']) or '-'} |")
+    return "\n".join(lines) + "\n"

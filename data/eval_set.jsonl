@@ -1,0 +1,30 @@
+{"id": "q01", "question": "How long does the free trial last?", "answerable": true, "expected_doc_ids": ["free-trial"], "keywords": ["14 days"]}
+{"id": "q02", "question": "How much does the Team plan cost per month?", "answerable": true, "expected_doc_ids": ["plans-and-pricing"], "keywords": ["39 USD"]}
+{"id": "q03", "question": "What happens to my workspace when the trial ends and I have not picked a plan?", "answerable": true, "expected_doc_ids": ["free-trial"], "keywords": ["read-only"]}
+{"id": "q04", "question": "When does a downgrade to a cheaper plan take effect?", "answerable": true, "expected_doc_ids": ["billing-cycle"], "keywords": ["end of the current cycle"]}
+{"id": "q05", "question": "Within how many days can an annual plan be refunded?", "answerable": true, "expected_doc_ids": ["refunds"], "keywords": ["30 days"]}
+{"id": "q06", "question": "Does Fennick accept cryptocurrency or paper checks?", "answerable": true, "expected_doc_ids": ["payment-methods"], "keywords": ["do not accept"]}
+{"id": "q07", "question": "How many days after a failed charge is the workspace suspended?", "answerable": true, "expected_doc_ids": ["failed-payments"], "keywords": ["14 days"]}
+{"id": "q08", "question": "What is the default payment term for an invoice?", "answerable": true, "expected_doc_ids": ["creating-invoices"], "keywords": ["net 14"]}
+{"id": "q09", "question": "How many invoice templates does the Team plan allow?", "answerable": true, "expected_doc_ids": ["invoice-templates", "plans-and-pricing"], "keywords": ["5"]}
+{"id": "q10", "question": "At what time of day is a recurring invoice sent?", "answerable": true, "expected_doc_ids": ["recurring-invoices"], "keywords": ["08:00"]}
+{"id": "q11", "question": "What is the largest number of reminders a single invoice can get?", "answerable": true, "expected_doc_ids": ["payment-reminders"], "keywords": ["4 reminders"]}
+{"id": "q12", "question": "What is the highest percentage I can set for a late fee?", "answerable": true, "expected_doc_ids": ["late-fees"], "keywords": ["10 percent"]}
+{"id": "q13", "question": "What happens if the VIES service is down when I enter a VAT number?", "answerable": true, "expected_doc_ids": ["taxes-and-vat"], "keywords": ["unverified"]}
+{"id": "q14", "question": "When are exchange rates refreshed?", "answerable": true, "expected_doc_ids": ["multi-currency"], "keywords": ["06:00 UTC"]}
+{"id": "q15", "question": "Can I delete or edit an invoice after it was sent?", "answerable": true, "expected_doc_ids": ["credit-notes"], "keywords": ["cannot be deleted"]}
+{"id": "q16", "question": "For how long is an estimate valid?", "answerable": true, "expected_doc_ids": ["estimates"], "keywords": ["30 days"]}
+{"id": "q17", "question": "How many contacts can one customer have?", "answerable": true, "expected_doc_ids": ["customers-and-contacts"], "keywords": ["5 contacts"]}
+{"id": "q18", "question": "How many rows can a customer import file hold?", "answerable": true, "expected_doc_ids": ["csv-import"], "keywords": ["5,000 rows"]}
+{"id": "q19", "question": "How long is the download link for a data export valid?", "answerable": true, "expected_doc_ids": ["data-export"], "keywords": ["24 hours"]}
+{"id": "q20", "question": "Can an Accountant send invoices?", "answerable": true, "expected_doc_ids": ["user-roles"], "keywords": ["cannot send invoices"]}
+{"id": "q21", "question": "After how many days does an invitation to a teammate expire?", "answerable": true, "expected_doc_ids": ["inviting-teammates"], "keywords": ["7 days"]}
+{"id": "q22", "question": "How many backup codes do I get with two-factor authentication?", "answerable": true, "expected_doc_ids": ["two-factor-authentication"], "keywords": ["10 backup codes"]}
+{"id": "q23", "question": "Which plan is single sign-on available on?", "answerable": true, "expected_doc_ids": ["single-sign-on", "plans-and-pricing"], "keywords": ["Business"]}
+{"id": "q24", "question": "How many requests per minute may one API key make?", "answerable": true, "expected_doc_ids": ["api-rate-limits"], "keywords": ["120 requests"]}
+{"id": "q25", "question": "How many times is a failed webhook delivery retried?", "answerable": true, "expected_doc_ids": ["webhooks"], "keywords": ["8 times"]}
+{"id": "q26", "question": "How often are backups taken and how long are they kept?", "answerable": true, "expected_doc_ids": ["security-overview"], "keywords": ["6 hours", "35 days"]}
+{"id": "q27", "question": "Does Fennick have a payroll module for paying employees?", "answerable": false, "expected_doc_ids": [], "keywords": []}
+{"id": "q28", "question": "What is the price of the Enterprise plan?", "answerable": false, "expected_doc_ids": [], "keywords": []}
+{"id": "q29", "question": "Which barcode scanners work with the inventory feature?", "answerable": false, "expected_doc_ids": [], "keywords": []}
+{"id": "q30", "question": "What uptime does the service level agreement guarantee?", "answerable": false, "expected_doc_ids": [], "keywords": []}

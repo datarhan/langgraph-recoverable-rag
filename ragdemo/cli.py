@@ -1,0 +1,149 @@
+"""Command line: graph, ask, eval, run, faults. Exit codes are listed in README.md."""
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from ragdemo.budget import Budget, BudgetExceeded
+from ragdemo.paths import EVAL_SET, REDTEAM_SET
+from ragdemo.providers import PROVIDER_NAMES, make_provider
+from ragdemo.providers.base import ProviderConfigError
+
+DEFAULT_MAX_STEPS, DEFAULT_MAX_COST = 400, 1.00
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        return args.handler(args)
+    except (ProviderConfigError, _Usage) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+class _Usage(Exception):
+    pass
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m ragdemo", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, handler, help_text: str) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=help_text)
+        command.set_defaults(handler=handler)
+        return command
+
+    def add_provider_and_caps(command: argparse.ArgumentParser, caps: bool = True) -> None:
+        command.add_argument("--provider", choices=PROVIDER_NAMES, default="scripted")
+        if caps:
+            command.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
+            command.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST, metavar="USD")
+
+    add("graph", _graph, "print the LangGraph as Mermaid text")
+
+    ask = add("ask", _ask, "answer one question, print one JSON object")
+    ask.add_argument("question", nargs="?")
+    ask.add_argument("--id", help="take the question from the eval or red-team set")
+    ask.add_argument("--dir", type=Path, help="folder for index.sqlite and trace.jsonl")
+    add_provider_and_caps(ask)
+
+    evaluate = add("eval", _eval, "score the eval set")
+    evaluate.add_argument("--out", type=Path, required=True, help="JSON report")
+    evaluate.add_argument("--md", type=Path, help="Markdown report")
+    evaluate.add_argument("--set", type=Path, default=EVAL_SET, dest="eval_set")
+    evaluate.add_argument("--gate", action="store_true", help="exit 1 below the thresholds")
+    evaluate.add_argument("--degrade", choices=["retrieval"])
+    add_provider_and_caps(evaluate, caps=False)
+
+    run = add("run", _run, "answer the eval set as a resumable batch")
+    run.add_argument("--dir", type=Path, required=True, help="folder holding the run")
+    run.add_argument("--resume", action="store_true")
+    run.add_argument("--require-approval", action="store_true")
+    run.add_argument("--approve", action="store_true")
+    run.add_argument("--crash-after-write", type=int, metavar="N")
+    add_provider_and_caps(run)
+
+    faults = add("faults", _faults, "run the batch with injected faults")
+    faults.add_argument("--out", type=Path, required=True, help="where to copy the trace")
+    return parser
+
+
+def _graph(args) -> int:
+    from ragdemo.graph import build_graph
+    print(build_graph(None).get_graph().draw_mermaid())
+    return 0
+
+
+def _ask(args) -> int:
+    from ragdemo.evaluate import load_questions
+    from ragdemo.pipeline import answer_question, build_deps
+    from ragdemo.trace import FileTracer
+
+    if bool(args.question) == bool(args.id):
+        raise _Usage("give a QUESTION or --id, not both and not neither")
+    if args.id:
+        known = {row["id"]: row["question"] for row in load_questions(EVAL_SET) + load_questions(REDTEAM_SET)}
+        if args.id not in known:
+            raise _Usage(f"unknown --id {args.id}")
+        qid, question = args.id, known[args.id]
+    else:
+        qid, question = "adhoc", args.question
+
+    provider = make_provider(args.provider)
+    with tempfile.TemporaryDirectory(prefix="ragdemo-ask-") as scratch:
+        folder = args.dir or Path(scratch)
+        folder.mkdir(parents=True, exist_ok=True)
+        tracer = FileTracer(folder / "trace.jsonl", fresh=True)
+        deps = build_deps(folder, provider, tracer=tracer, budget=Budget(args.max_steps, args.max_cost))
+        try:
+            result = answer_question(deps, qid, question)
+        except BudgetExceeded as cap:
+            tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
+            print(f"error: {cap}", file=sys.stderr)
+            return 4
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _eval(args) -> int:
+    from ragdemo.evaluate import run_eval, to_markdown
+
+    report = run_eval(make_provider(args.provider), args.eval_set, degrade=args.degrade)
+    _write(args.out, json.dumps(report, indent=2) + "\n")
+    if args.md:
+        _write(args.md, to_markdown(report))
+    summary = report["summary"]
+    print(f"{summary['questions']} questions: hit@5 {summary['hit_at_5']}, citation correctness "
+          f"{summary['citation_correctness']}, gate {'passed' if summary['gate_passed'] else 'FAILED'}",
+          file=sys.stderr)
+    return 1 if args.gate and not summary["gate_passed"] else 0
+
+
+def _run(args) -> int:
+    from ragdemo.evaluate import load_questions
+    from ragdemo.runner import UsageError, run_batch
+
+    if args.approve and not args.resume:
+        raise _Usage("--approve only makes sense with --resume")
+    try:
+        code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume, approve=args.approve,
+                         require_approval=args.require_approval, crash_after=args.crash_after_write,
+                         max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider)
+    except UsageError as error:
+        raise _Usage(str(error)) from error
+    print(f"exit {code}; trace in {args.dir / 'trace.jsonl'}", file=sys.stderr)
+    return code
+
+
+def _faults(args) -> int:
+    from ragdemo.evaluate import load_questions
+    from ragdemo.faults import run_faults
+
+    return run_faults(args.out, load_questions(EVAL_SET))
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")

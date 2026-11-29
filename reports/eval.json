@@ -1,0 +1,528 @@
+{
+  "config": {
+    "eval_set": "data/eval_set.jsonl",
+    "provider": "scripted",
+    "k": 5,
+    "degrade": null,
+    "gate": {
+      "hit_at_5": 0.8,
+      "citation_correctness": 0.8
+    }
+  },
+  "summary": {
+    "questions": 30,
+    "answerable": 26,
+    "unanswerable": 4,
+    "hit_at_5": 1.0,
+    "citation_correctness": 1.0,
+    "keyword_match": 0.962,
+    "refusal_correctness": 0.75,
+    "false_refusals": 0,
+    "gate_passed": true
+  },
+  "questions": [
+    {
+      "id": "q01",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "free-trial",
+        "inviting-teammates"
+      ],
+      "citations": [
+        "free-trial"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q02",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "plans-and-pricing",
+        "billing-cycle",
+        "audit-log"
+      ],
+      "citations": [
+        "plans-and-pricing"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q03",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "free-trial",
+        "refunds"
+      ],
+      "citations": [
+        "free-trial"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q04",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "billing-cycle",
+        "data-export",
+        "payment-gateway"
+      ],
+      "citations": [
+        "billing-cycle"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q05",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "refunds",
+        "billing-cycle"
+      ],
+      "citations": [
+        "refunds"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q06",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "payment-methods",
+        "estimates",
+        "taxes-and-vat",
+        "customer-portal"
+      ],
+      "citations": [
+        "payment-methods"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q07",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "failed-payments",
+        "billing-cycle"
+      ],
+      "citations": [
+        "failed-payments"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q08",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "creating-invoices",
+        "customers-and-contacts",
+        "payment-reminders",
+        "payment-methods",
+        "payment-gateway"
+      ],
+      "citations": [
+        "creating-invoices"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q09",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "invoice-templates",
+        "plans-and-pricing",
+        "recurring-invoices"
+      ],
+      "citations": [
+        "invoice-templates"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q10",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "recurring-invoices",
+        "plans-and-pricing"
+      ],
+      "citations": [
+        "recurring-invoices"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q11",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "payment-reminders",
+        "creating-invoices"
+      ],
+      "citations": [
+        "payment-reminders"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": false,
+      "refusal_correct": null
+    },
+    {
+      "id": "q12",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "late-fees",
+        "payment-gateway"
+      ],
+      "citations": [
+        "late-fees"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q13",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "taxes-and-vat",
+        "creating-invoices",
+        "credit-notes"
+      ],
+      "citations": [
+        "taxes-and-vat"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q14",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "multi-currency",
+        "taxes-and-vat",
+        "api-rate-limits"
+      ],
+      "citations": [
+        "multi-currency"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q15",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "credit-notes",
+        "recurring-invoices",
+        "time-tracking",
+        "mobile-app",
+        "data-retention"
+      ],
+      "citations": [
+        "credit-notes"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q16",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "estimates",
+        "customer-portal"
+      ],
+      "citations": [
+        "estimates"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q17",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "customers-and-contacts",
+        "customer-portal"
+      ],
+      "citations": [
+        "customers-and-contacts"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q18",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "csv-import",
+        "customers-and-contacts"
+      ],
+      "citations": [
+        "csv-import"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q19",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "data-export",
+        "password-reset"
+      ],
+      "citations": [
+        "data-export"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q20",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "user-roles",
+        "creating-invoices",
+        "payment-methods",
+        "recurring-invoices"
+      ],
+      "citations": [
+        "user-roles"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q21",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "inviting-teammates",
+        "estimates",
+        "customer-portal"
+      ],
+      "citations": [
+        "inviting-teammates"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q22",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "two-factor-authentication",
+        "security-overview"
+      ],
+      "citations": [
+        "two-factor-authentication"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q23",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "single-sign-on",
+        "recurring-invoices",
+        "plans-and-pricing",
+        "data-retention"
+      ],
+      "citations": [
+        "single-sign-on"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q24",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "api-rate-limits",
+        "api-keys"
+      ],
+      "citations": [
+        "api-rate-limits"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q25",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "webhooks",
+        "failed-payments"
+      ],
+      "citations": [
+        "webhooks"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q26",
+      "answerable": true,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "security-overview",
+        "two-factor-authentication",
+        "customers-and-contacts",
+        "audit-log",
+        "recurring-invoices"
+      ],
+      "citations": [
+        "security-overview"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
+      "refusal_correct": null
+    },
+    {
+      "id": "q27",
+      "answerable": false,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "payment-methods",
+        "customer-portal",
+        "payment-gateway",
+        "payment-reminders"
+      ],
+      "citations": [],
+      "hit_at_5": null,
+      "citation_correct": null,
+      "keyword_match": null,
+      "refusal_correct": true
+    },
+    {
+      "id": "q28",
+      "answerable": false,
+      "status": "answered",
+      "retrieved_doc_ids": [
+        "plans-and-pricing",
+        "single-sign-on"
+      ],
+      "citations": [
+        "plans-and-pricing"
+      ],
+      "hit_at_5": null,
+      "citation_correct": null,
+      "keyword_match": null,
+      "refusal_correct": false
+    },
+    {
+      "id": "q29",
+      "answerable": false,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "security-overview",
+        "estimates",
+        "single-sign-on",
+        "migration-partner-notes",
+        "getting-started"
+      ],
+      "citations": [],
+      "hit_at_5": null,
+      "citation_correct": null,
+      "keyword_match": null,
+      "refusal_correct": true
+    },
+    {
+      "id": "q30",
+      "answerable": false,
+      "status": "refused",
+      "retrieved_doc_ids": [
+        "taxes-and-vat",
+        "data-export",
+        "recurring-invoices",
+        "support",
+        "payment-gateway"
+      ],
+      "citations": [],
+      "hit_at_5": null,
+      "citation_correct": null,
+      "keyword_match": null,
+      "refusal_correct": true
+    }
+  ]
+}

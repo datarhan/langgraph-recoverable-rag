@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragdemo"
+version = "0.1.0"
+description = "Recoverable multi-agent RAG on LangGraph with offline evals"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = ["langgraph", "langgraph-checkpoint-sqlite", "numpy", "pydantic"]
+
+[project.optional-dependencies]
+claude = ["anthropic"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["ragdemo", "ragdemo.providers"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests", "."]
+addopts = "-p no:cacheprovider"

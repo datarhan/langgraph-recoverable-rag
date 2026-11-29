@@ -1,0 +1,52 @@
+"""Wire the parts together and answer one question."""
+import time
+from pathlib import Path
+
+from ragdemo.budget import Budget
+from ragdemo.corpus import load_chunks
+from ragdemo.graph import Deps, build_graph
+from ragdemo.index import Index, build_index
+from ragdemo.modelcall import ModelCaller
+from ragdemo.outbox import Outbox
+from ragdemo.paths import CORPUS_DIR
+from ragdemo.tools import ToolBox
+from ragdemo.trace import MemoryTracer
+
+
+def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None, degrade=None,
+               enforce_allow_list=True, sleep=time.sleep, crash_after=None, run_id="adhoc",
+               done_steps=None) -> Deps:
+    """Build the index in `workdir` and connect provider, guard, outbox and caps."""
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    tracer = tracer if tracer is not None else MemoryTracer()
+    budget = budget if budget is not None else Budget()
+    build_index(workdir / "index.sqlite", load_chunks(CORPUS_DIR), degrade=degrade)
+    outbox = Outbox(workdir / "outbox.jsonl", tracer, crash_after=crash_after)
+    return Deps(
+        call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep),
+        tools=ToolBox(Index(workdir / "index.sqlite"), outbox, tracer, enforce_allow_list),
+        outbox=outbox, tracer=tracer, budget=budget, run_id=run_id,
+        done_steps=set(done_steps or ()),
+    )
+
+
+def answer_question(deps: Deps, qid: str, question: str) -> dict:
+    """Run planner, retriever, answerer and verifier once; return the `ask` JSON object."""
+    steps_before = deps.budget.steps
+    state = build_graph(deps).invoke({"qid": qid, "question": question, "deliver": False})
+    return {
+        "id": qid,
+        "question": question,
+        "status": state["result"]["status"],
+        "answer": state["result"]["answer"],
+        "citations": state["result"]["citations"],
+        "evidence": state["result"]["evidence"],
+        "retrieved": [chunk["chunk_id"] for chunk in state["retrieved"]],
+        "refusal_reason": state["result"]["refusal_reason"],
+        "blocked_tool_calls": state["blocked"],
+        "writes": state["writes"],
+        "provider": deps.call_model.primary.name,
+        "steps": deps.budget.steps - steps_before,
+        "cost_usd": round(deps.budget.cost_usd, 4),
+    }

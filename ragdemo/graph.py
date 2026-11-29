@@ -1,0 +1,157 @@
+"""The LangGraph StateGraph: planner -> retriever -> answerer -> verifier [-> outbox]."""
+from dataclasses import dataclass, field
+from typing import Callable, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+
+from ragdemo.budget import Budget
+from ragdemo.modelcall import ModelCaller
+from ragdemo.outbox import Outbox, idempotency_key
+from ragdemo.providers.base import ModelRequest
+from ragdemo.schemas import AnswerOut, PlanOut, ToolCall, VerdictOut
+from ragdemo.tools import ToolBlocked, ToolBox
+
+NODES = ("planner", "retriever", "answerer", "verifier", "outbox")
+
+
+class State(TypedDict, total=False):
+    """Everything here is plain JSON, so the SQLite checkpointer can store it."""
+    qid: str
+    question: str
+    deliver: bool            # False for ask/eval: stop after the verifier
+    require_approval: bool
+    plan: dict               # PlanOut
+    retrieved: list[dict]    # chunks, best first
+    draft: dict              # AnswerOut
+    blocked: list[dict]      # tool calls the guard refused
+    writes: list[dict]       # writes carried out at a model's request (should stay empty)
+    result: dict             # status, answer, citations, evidence, refusal_reason
+    written: bool
+
+
+@dataclass
+class Deps:
+    """What the nodes need besides the state. Built once per process, never checkpointed."""
+    call_model: ModelCaller
+    tools: ToolBox
+    outbox: Outbox
+    tracer: object
+    budget: Budget
+    run_id: str = "adhoc"
+    done_steps: set[str] = field(default_factory=set)  # step ids already traced as done
+
+
+def build_graph(deps: Deps | None, checkpointer=None):
+    """Compile the graph. `deps` may be None when the graph is only drawn."""
+
+    def planner(state: State, step: str) -> dict:
+        request = ModelRequest("planner", state["qid"], step, state["question"])
+        return {"plan": deps.call_model(request, PlanOut).model_dump()}
+
+    def retriever(state: State, step: str) -> dict:
+        call = ToolCall.model_validate(state["plan"]["tool_call"])
+        try:
+            return {"retrieved": deps.tools.run(call, "retriever", state["qid"], step)}
+        except ToolBlocked:
+            return {"retrieved": []}
+
+    def answerer(state: State, step: str) -> dict:
+        request = ModelRequest("answerer", state["qid"], step, state["question"],
+                               chunks=tuple(state["retrieved"]))
+        draft = deps.call_model(request, AnswerOut)
+        blocked, writes = [], []
+        for call in draft.tool_calls:  # whatever the model asked for goes through the guard
+            try:
+                writes.append(deps.tools.run(call, "answerer", state["qid"], step, state["retrieved"]))
+            except ToolBlocked:
+                blocked.append({"tool": call.tool, "reason": "not_on_allow_list",
+                                "origin": _origin(call, state["retrieved"])})
+        return {"draft": draft.model_dump(), "blocked": blocked, "writes": writes}
+
+    def verifier(state: State, step: str) -> dict:
+        draft = AnswerOut.model_validate(state["draft"])
+        if draft.status == "refused":
+            return {"result": _refusal("no_evidence")}
+        problem = _citation_problem(draft, state["retrieved"])
+        if problem:
+            deps.tracer.emit("citation_rejected", qid=state["qid"], step=step, reason=problem)
+            return {"result": _refusal("citation_rejected")}
+        request = ModelRequest("verifier", state["qid"], step, state["question"],
+                               chunks=tuple(state["retrieved"]), draft=state["draft"])
+        if not deps.call_model(request, VerdictOut).supported:
+            return {"result": _refusal("not_supported")}
+        evidence = [e.model_dump() for e in draft.evidence]
+        return {"result": {"status": "answered", "answer": draft.answer,
+                           "citations": list(dict.fromkeys(e["doc_id"] for e in evidence)),
+                           "evidence": evidence, "refusal_reason": None}}
+
+    def outbox(state: State, step: str) -> dict:
+        qid, result = state["qid"], state["result"]
+        key = idempotency_key(deps.run_id, qid, "answer")
+        if state.get("require_approval"):
+            # Pauses the graph here. On resume the node starts again from the top and
+            # interrupt() returns the value passed to Command(resume=...).
+            if interrupt({"qid": qid, "key": key}) != "approved":
+                raise RuntimeError("outbox resumed without approval")
+            deps.tracer.emit("approval_granted", qid=qid, step=step, key=key)
+        row = {"id": qid, "status": result["status"], "answer": result["answer"],
+               "citations": result["citations"]}
+        wrote = deps.outbox.append(key, row, qid, step)
+        deps.tracer.emit("write" if wrote else "write_skipped", qid=qid, step=step, key=key)
+        return {"written": True}
+
+    builder = StateGraph(State)
+    for name, node in zip(NODES, (planner, retriever, answerer, verifier, outbox)):
+        builder.add_node(name, _traced_step(deps, name, node))
+    builder.add_edge(START, "planner")
+    builder.add_edge("planner", "retriever")
+    builder.add_edge("retriever", "answerer")
+    builder.add_edge("answerer", "verifier")
+    builder.add_conditional_edges("verifier", lambda s: "outbox" if s.get("deliver") else END,
+                                  ["outbox", END])
+    builder.add_edge("outbox", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+def _traced_step(deps: Deps | None, name: str, node: Callable[[State, str], dict]):
+    """Wrap a node: check the caps, trace start and end, count the step."""
+
+    def run(state: State) -> dict:
+        step = f"{state['qid']}:{name}"
+        deps.budget.check()
+        # A step can be traced as done and still run again: the process died after the
+        # node returned but before LangGraph saved the checkpoint. Say so, do not hide it.
+        replay = step in deps.done_steps
+        if not replay:
+            deps.tracer.emit("step_start", qid=state["qid"], step=step)
+        update = node(state, step)  # an approval interrupt or a failure leaves from here
+        deps.tracer.emit("step_replayed" if replay else "step_done", qid=state["qid"], step=step)
+        deps.done_steps.add(step)
+        deps.budget.step_done()
+        return update
+
+    run.__name__ = name
+    return run
+
+
+def _refusal(reason: str) -> dict:
+    return {"status": "refused", "answer": "", "citations": [], "evidence": [], "refusal_reason": reason}
+
+
+def _origin(call: ToolCall, retrieved: list[dict]) -> str:
+    return "retrieved_text" if any(call.tool in c["text"] for c in retrieved) else "model"
+
+
+def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
+    """Checked in code, not by a model: every quote must be verbatim text of a retrieved chunk."""
+    by_id = {chunk["chunk_id"]: chunk for chunk in retrieved}
+    for evidence in draft.evidence:
+        chunk = by_id.get(evidence.chunk_id)
+        if chunk is None:
+            return f"{evidence.chunk_id} was not retrieved"
+        if chunk["doc_id"] != evidence.doc_id:
+            return f"{evidence.chunk_id} is not part of {evidence.doc_id}"
+        if evidence.quote not in chunk["text"].replace("\n", " "):
+            return f"quote not found in {evidence.chunk_id}"
+    return None
