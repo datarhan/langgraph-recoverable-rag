@@ -74,8 +74,7 @@ How to read them:
   words. A perfect score here is a property of the test set.
 - **The paraphrase set is a development set.** It was the yardstick while
   the second version was built, so its score is optimistic as well. The
-  number that counts is the one from a held-out set I have not seen, scored
-  by someone else. It is not in this repository yet.
+  number that counts is the held-out one in the next section.
 - **One thing got worse.** In the first version every paraphrase the pipeline
   could not handle was refused. Now `p04` ("How do I fix a mistake on a bill I
   already emailed to a client?") is answered from the customer-import page,
@@ -96,6 +95,59 @@ How to read them:
   paraphrase set as `p07`. The second version answers `p07` correctly
   through the glossary ("allowed" and "can") and a tie-break for words that
   stand close together.
+
+### Held-out set
+
+`data/held_out.jsonl` has 40 questions: 28 answerable, 12 unanswerable.
+
+Where it comes from, plainly: it was written by a separate AI agent from the
+handbook alone, blind to this code, to the glossary and to the other question
+sets. It was scored once at commit `4e09160` (the second version) and once at
+`81afa43` (the first version) for comparison. No change to the code, the
+glossary or the other sets was made afterwards. From the moment it is
+published here it is no longer unseen, so any later improvement measured on
+it would be suspect. Its author flagged four labels as arguable before
+scoring: `h06`, `h13`, `h29`, `h32`. They were scored as labelled.
+
+| Measure (28 answerable, 12 unanswerable) | First version `81afa43` | Second version `4e09160` |
+| --- | --- | --- |
+| hit@5 | 21 of 28 | 24 of 28 |
+| Citation correctness | 5 of 28 | 6 of 28 |
+| Keyword match | 4 of 28 | 6 of 28 (5 with the right page also required) |
+| Answerable questions refused | 23 of 28 | 20 of 28 |
+| Answered from a wrong page | 0 | 2 (`h04`, `h19`) |
+| Unanswerable questions refused | 10 of 12 | 11 of 12 (`h20` answered) |
+
+What this says:
+
+- **The development score did not carry over.** 6 of 10 on the development
+  paraphrases, 6 of 28 on the held-out set. The glossary helped the wordings
+  its author had in mind and little else. All the second version's work
+  bought one more right answer, at the price of two wrong ones.
+- **Retrieval is not the weak part.** The right page was among the 5 search
+  results for 24 of 28 questions. Of the 20 refusals, 16 had the right page
+  in hand. The scripted answerer and verifier match words, cannot tell that
+  a sentence answers a question put differently, and so refuse. That is a
+  limit of the scripted provider. What a real model would do with the same
+  retrieved pages is not measured here.
+- **Character trigrams added almost nothing.** With the trigram score
+  switched off (weights 1.0 / 0.0, changed at run time, not in the code),
+  held-out hit@5 is 22 instead of 24, and citation correctness, wrong pages
+  and refusals of unanswerable questions are identical on all three sets.
+- **`h04`** ("what happens if my script calls your API too fast"): "too" and
+  "fast" are on the stopword list, so the question shrinks to script, calls,
+  API. The introduction of the API keys page covers those; the rate-limits
+  page was among the search results and was not picked.
+- **`h19`** ("Can my bookkeeper send bills out for me, or is she only able to
+  look at them?"): the handbook says "Accountant", never "bookkeeper", and the
+  glossary lacks the pair. A sentence on the free-trial page ("You can still
+  view and download everything, but you cannot send invoices") covers the
+  rest of the words. "bookkeeper" is lower case, so the name check does not
+  see it, and one unknown word at double weight was not enough to refuse.
+- **`h20`** ("How many projects can I have for time tracking on the Team
+  plan?"): every word of the question is in the handbook; the fact is not.
+  The pricing page mentions the Team plan and time tracking and has numbers,
+  so it is quoted. Word coverage cannot notice a missing fact.
 
 ### What changed between the versions
 
@@ -163,10 +215,9 @@ has no idea it is being tested.
 - **Answer quality.** The scripted provider picks the sentence that covers
   the most question words, with a hand-written synonym list. It does not read. Nothing here says how
   well any real model answers, plans or verifies.
-- **Understanding of rephrased questions in general.** The glossary covers
-  the wordings its author thought of. A real system would use embeddings or
-  a model; the glossary shows the plumbing for query expansion, not a
-  solution to paraphrase.
+- **Understanding of rephrased questions.** Measured and poor: 6 of 28 on the
+  held-out set. A real system would use embeddings and a model; the glossary
+  shows the plumbing for query expansion, not a solution to paraphrase.
 - **That a real model can be repaired.** The scripted "repair" simply redoes
   the task. Whether a real model fixes its JSON when shown the validation
   error, and how often, is not measured. The loop and its limit are tested;

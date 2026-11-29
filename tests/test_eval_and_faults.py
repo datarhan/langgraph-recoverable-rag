@@ -82,3 +82,11 @@ def test_fault_run_recovers_from_every_injected_fault(cli, tmp_path):
 def test_committed_fault_trace_matches_a_fresh_run(cli, tmp_path):
     cli("faults", "--out", tmp_path / "f.jsonl")
     assert (tmp_path / "f.jsonl").read_text() == (REPO / "reports" / "fault_run.jsonl").read_text()
+
+
+def test_committed_held_out_report_matches_a_fresh_run_and_is_not_gated(cli, tmp_path):
+    proc = cli("eval", "--set", REPO / "data" / "held_out.jsonl", "--out", tmp_path / "h.json")
+    assert proc.returncode == 0
+    fresh = json.loads((tmp_path / "h.json").read_text())
+    assert fresh["summary"]["questions"] == 40 and fresh["summary"]["gate_passed"] is False
+    assert fresh == json.loads((REPO / "reports" / "held_out.json").read_text())

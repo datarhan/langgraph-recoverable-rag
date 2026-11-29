@@ -15,6 +15,25 @@ Everything runs offline with no API key.
 > real model answers real questions. [CASE_STUDY.md](CASE_STUDY.md) lists what
 > this does and does not prove.
 
+## What it demonstrates: guards that are tested, not answer quality
+
+| Failure | Guard | Where |
+| --- | --- | --- |
+| Retrieval quality drops after a change | Eval set and `--gate` | `ragdemo/evaluate.py` |
+| Question about something the handbook never mentions | Name check in code, unknown-word weighting in the verifier | `ragdemo/graph.py`, `ragdemo/index.py` |
+| Model output is not valid | Pydantic schema, at most 2 repair tries, then fallback | `ragdemo/modelcall.py` |
+| Provider times out or is down | 3 attempts with exponential backoff, then fallback | `ragdemo/modelcall.py` |
+| Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
+| A write is replayed after a crash | Idempotency key checked before append | `ragdemo/outbox.py` |
+| A document tells the model to call a tool | Per-node allow-list; no model-facing node may write | `ragdemo/tools.py` |
+| A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
+| A write nobody signed off | LangGraph `interrupt()` before the write | `ragdemo/graph.py` |
+| Answer cites something it did not read, or says more than it cites | Quote and answer check in code: answers are extractive | `ragdemo/graph.py` |
+
+Each row has tests that run the real code path, and the batch behaviour can be
+watched from the command line (see Quickstart). How well the pipeline
+*answers* is a different matter and is modest: see the next section.
+
 ## Results
 
 Produced by `python -m ragdemo eval --out reports/eval.json --md reports/eval.md`
@@ -43,9 +62,34 @@ What that table does not show on its face:
   answered from the right page, 3 refused, and 1 (`p04`) answered from the
   wrong page. Before the glossary and the hybrid index it was hit@5 0.4 with
   all 10 refused. Report: [reports/paraphrase.json](reports/paraphrase.json).
-- A held-out set that the author of this code has not seen is scored
-  separately by the repository owner. Its result is not in this repository
-  yet; the owner adds it here as it comes out.
+- The number to trust is the held-out one below.
+
+### Held-out set
+
+`data/held_out.jsonl`: 40 questions (28 answerable, 12 unanswerable) written by
+a separate AI agent from the handbook alone, without seeing this code, the
+glossary or the other question sets. It was scored once, at commit `4e09160`,
+and nothing under `ragdemo/` or in the glossary has been changed since. Now
+that it is published here it is no longer unseen.
+
+```sh
+python -m ragdemo eval --set data/held_out.jsonl --out /tmp/held_out.json   # exits 0; the gate reads FAILED
+```
+
+| Measure | Result |
+| --- | --- |
+| hit@5 (right page among the 5 search results) | 24 of 28 (0.857) |
+| Citation correctness (answered, right page) | 6 of 28 (0.214) |
+| Keyword match | 6 of 28 (0.214); 5 of 28 if the right page is also required |
+| Answerable questions refused | 20 of 28 |
+| Answered from a wrong page | 2 of 28 (`h04`, `h19`) |
+| Unanswerable questions refused | 11 of 12 (0.917); `h20` was answered |
+
+Report: [reports/held_out.json](reports/held_out.json). In short: the search
+finds the right page for most rephrased questions, and the scripted answerer
+and verifier then refuse most of them. The development set (6 of 10) flattered
+the pipeline; 6 of 28 is the real figure. The file has two extra fields the
+evaluator ignores: `difficulty` and `answer_sentence`.
 
 Per-question results are in [reports/eval.md](reports/eval.md); the case study
 explains each miss.
@@ -357,6 +401,9 @@ assistants.
 | `expected_doc_ids` | list of strings | Documents that contain the answer; file names in `data/corpus/` without `.md`. Empty when not answerable. |
 | `keywords` | list of strings | Strings a correct answer must contain. Empty when not answerable. |
 
+`data/held_out.jsonl` has the same fields plus `difficulty` and `answer_sentence`
+(see Results, Held-out set).
+
 `data/paraphrase_set.jsonl` has the same fields: 10 questions that ask about
 the same facts in words the handbook does not use. It is a development set
 (see Results).
@@ -397,27 +444,12 @@ In batch runs a second `scripted` instance named `scripted-fallback` is the
 fallback provider. It shows that the switch works; it is the same logic, not a
 second vendor.
 
-## Guards at a glance
-
-| Failure | Guard | Where |
-| --- | --- | --- |
-| Retrieval quality drops after a change | Eval set and `--gate` | `ragdemo/evaluate.py` |
-| Question about something the handbook never mentions | Name check in code, unknown-word weighting in the verifier | `ragdemo/graph.py`, `ragdemo/index.py` |
-| Model output is not valid | Pydantic schema, at most 2 repair tries, then fallback | `ragdemo/modelcall.py` |
-| Provider times out or is down | 3 attempts with exponential backoff, then fallback | `ragdemo/modelcall.py` |
-| Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
-| A write is replayed after a crash | Idempotency key checked before append | `ragdemo/outbox.py` |
-| A document tells the model to call a tool | Per-node allow-list; no model-facing node may write | `ragdemo/tools.py` |
-| A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
-| A write nobody signed off | LangGraph `interrupt()` before the write | `ragdemo/graph.py` |
-| Answer cites something it did not read, or says more than it cites | Quote and answer check in code: answers are extractive | `ragdemo/graph.py` |
-
 ## Layout
 
 ```
 ragdemo/            the package (CLI in cli.py, graph in graph.py)
-data/               synthetic corpus, eval sets, glossary, red-team case
-reports/            committed eval report and fault-injection trace
+data/               synthetic corpus, eval sets (main, development, held-out), glossary, red-team case
+reports/            committed eval reports (main, development, held-out) and fault-injection trace
 tests/              pytest suite; writes only under pytest's temp folders
 docs/               script for the walkthrough video
 .github/workflows/  CI: install, pytest, eval gate
@@ -427,8 +459,8 @@ docs/               script for the walkthrough video
 
 - The scripted provider is not a language model. See the case study for what
   that leaves unproven.
-- Rephrased questions work only as far as the hand-written glossary reaches. A
-  wording it lacks ends in a refusal or, sometimes, a wrong page.
+- Rephrased questions mostly do not work: on the held-out set 6 of 28 were answered from
+  the right page, 20 refused and 2 answered from a wrong page.
 - The name check only sees capitalised words. "enterprise plan" in lower case
   is caught, if at all, by the weaker unknown-word weighting.
 - Caps count the work of one process and are not stored with the run. A resumed run starts with a
