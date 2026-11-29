@@ -1,11 +1,24 @@
 """Tokenising shared by the index and the scripted provider. No model, no downloads."""
 import re
 
+# Function words: articles, pronouns, auxiliaries, prepositions, common adverbs, and the words
+# that frame a question ("how long", "how quickly"). The product's own name says nothing either.
 STOPWORDS = frozenset("""
-a an the of to for in on at by from with without and or not no is are was were be been do does did
-can could may will would should has have had i me my we our you your it its this that these those
-there here what when where which who whom why how many much long often if then than as so any all
-each one single get gets got happen happens fennick after before within into out up about per
+a an the this that these those there here
+i me my mine we us our ours you your yours he him his she her hers it its they them their theirs
+somebody someone something anybody anyone anything everybody everyone everything nobody nothing
+am is are was were be been being do does did doing done has have had having
+can could may might must shall should will would
+and or but nor so if then than as because while although though unless until whether
+of to for in on at by from with without about into onto out up over under
+after before within during between through against across per via
+not no yes
+what when where which who whom whose why how
+many much long often soon quickly fast far
+all any both each every either neither some such own same other another
+also just only still already yet ever once again too very really quite rather else
+please get gets got getting happen happens happened one single
+fennick
 """.split())
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -27,6 +40,39 @@ def stem(word: str) -> str:
     if len(word) > 3 and word.endswith("e"):
         word = word[:-1]
     return word
+
+
+def words(text: str) -> list[str]:
+    """Lower-cased words as written."""
+    return _WORD.findall(text.lower())
+
+
+_CASED_WORD = re.compile(r"[A-Za-z0-9]+")
+PRODUCT_NAME = "Fennick"
+
+
+def entities(question: str) -> list[str]:
+    """Words that look like names: capitalised, and not the first word of a sentence.
+    A cheap stand-in for entity recognition; it misses names typed in lower case."""
+    found = []
+    for sentence in sentences(question):
+        for word in _CASED_WORD.findall(sentence)[1:]:
+            if word[0].isupper() and word not in ("I", PRODUCT_NAME) and word not in found:
+                found.append(word)
+    return found
+
+
+_QUANTITY_QUESTION = re.compile(r"\bhow (many|much|long|often|soon|quickly|fast)\b|\bnumber of\b"
+                                r"|\bwhat (time|percentage|percent)\b")
+_NUMBER = re.compile(r"\d|\b(once|twice|one|two|three|four|five|six|seven|eight|nine|ten)\b")
+
+
+def asks_for_quantity(question: str) -> bool:
+    return bool(_QUANTITY_QUESTION.search(question.lower()))
+
+
+def has_number(sentence: str) -> bool:
+    return bool(_NUMBER.search(sentence.lower()))
 
 
 def tokens(text: str) -> list[str]:

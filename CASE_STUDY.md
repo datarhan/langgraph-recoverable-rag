@@ -53,41 +53,77 @@ ask; the allow-list answers.
 ## Metrics
 
 All numbers come from the committed reports and are checked by the test suite
-against a fresh run.
+against a fresh run. "First version" is the word-matching pipeline this
+project started with; "now" adds the hybrid index, the glossary, neighbour
+sections, the name check and answer-type matching described below.
 
-| Set | hit@5 | Citation correctness | Keyword match | Refused |
-| --- | --- | --- | --- | --- |
-| `eval_set.jsonl`, 26 answerable | 1.0 | 1.0 | 0.962 | 0 of 26 |
-| `eval_set.jsonl`, 4 unanswerable | - | - | - | 3 of 4 (0.75) |
-| `eval_set.jsonl` with `--degrade retrieval` | 0.231 | 0.192 | - | gate exits 1 |
-| `paraphrase_set.jsonl`, 10 answerable | 0.4 | 0.0 | 0.0 | 10 of 10 |
+| Set | Version | hit@5 | Right page cited | Keyword match | Refused | Wrong page |
+| --- | --- | --- | --- | --- | --- | --- |
+| Main, 26 answerable | first | 1.0 | 26 | 25 | 0 | 0 |
+| Main, 26 answerable | now | 1.0 | 26 | 26 | 0 | 0 |
+| Main, 4 unanswerable | first | - | - | - | 3 of 4 | 1 (`q28`) |
+| Main, 4 unanswerable | now | - | - | - | 4 of 4 | 0 |
+| Main with `--degrade retrieval` | now | 0.269 | 7 | - | gate exits 1 | - |
+| Development paraphrases, 10 | first | 0.4 | 0 | 0 | 10 | 0 |
+| Development paraphrases, 10 | now | 0.8 | 6 | 5 | 3 | 1 (`p04`) |
 
 How to read them:
 
-- **The first row is the easy case.** I wrote the questions and the handbook,
-  and the questions use the handbook's words. Retrieval by word overlap is
-  good at exactly this. A perfect hit@5 here is a property of the test set.
-- **The paraphrase row is the honest one.** Ask "can I get my money back"
-  when the page says "refunded" and word matching finds nothing. Retrieval
-  drops to 0.4 and every question is refused. Refusing is the right way to
-  fail, but a user would call this broken. Fixing it needs embeddings or a
-  model that rewrites queries; neither is in this repository.
-- **`q28` is a wrong answer.** "What is the price of the Enterprise plan?"
-  There is no Enterprise plan. The scripted verifier counts how many question
-  words the cited passage covers; "price" and "plan" are covered, so it lets
-  an answer about the three real plans through. This is the classic near-miss
-  that a word counter cannot catch.
-- **`q11` cites the right page and quotes the wrong sentence.** The question
-  mentions "number of reminders" and the scripted answerer prefers a sentence
-  containing "invoice number". Citation metrics do not notice. Keyword match does.
-- **One question was reworded after the first run, and I want that on the
-  record.** `q20` first read "What is an Accountant allowed to do?". The
-  handbook says "can", not "allowed", and the question was refused. That is
-  a paraphrase failure, so the original wording now lives in the paraphrase
-  set as `p07` (still refused) and `q20` asks "Can an Accountant send
-  invoices?". Nothing in the pipeline was changed for it. There is no
-  held-out set: thresholds and questions were written by the same person who
-  wrote the code, which is another reason not to read much into row one.
+- **The main set is the easy case and the pipeline was built against it.** I
+  wrote the questions and the handbook, and the questions use the handbook's
+  words. A perfect score here is a property of the test set.
+- **The paraphrase set is a development set.** It was the yardstick while
+  the second version was built, so its score is optimistic as well. The
+  number that counts is the one from a held-out set I have not seen, scored
+  by someone else. It is not in this repository yet.
+- **One thing got worse.** In the first version every paraphrase the pipeline
+  could not handle was refused. Now `p04` ("How do I fix a mistake on a bill I
+  already emailed to a client?") is answered from the customer-import page,
+  because that page mentions errors, email and customers. Reading more
+  loosely finds more right answers and, sometimes, a wrong one. Refusing was
+  safer; answering 6 of 10 is more useful. Which matters more depends on the
+  product, and the threshold is one constant (`SUPPORT_THRESHOLD`).
+- **`p10` cites the right page and quotes the wrong sentence** (the 7-year
+  rule instead of the 30-day one). Keyword match catches it; citation
+  correctness does not.
+- **Three paraphrases are still refused** (`p05`, `p06`, `p09`). They use
+  wordings the glossary does not have ("hit your servers", "steals",
+  "nudged"). I left those out of the glossary on purpose: adding the exact
+  words of a test question to the synonym list would be fitting the test.
+- **One main-set question was reworded during the first version, and I want
+  that on the record.** `q20` first read "What is an Accountant allowed to
+  do?" and was refused. I reworded it and moved the original to the
+  paraphrase set as `p07`. The second version answers `p07` correctly
+  through the glossary ("allowed" and "can") and a tie-break for words that
+  stand close together.
+
+### What changed between the versions
+
+Nothing below looks at a question id, and no constant was tuned after its
+first value (0.7 / 0.3 for the two vector scores, 0.5 for glossary
+alternatives in the query, 0.6 for support, double weight for unknown words).
+
+- **Hybrid index.** Each chunk has a word vector and a character-trigram
+  vector. Trigrams let "refunded" meet "refund" and survive typos.
+- **Glossary** (`data/glossary.json`): about 100 hand-written groups of
+  interchangeable terms, written from the handbook's vocabulary. The planner
+  adds the alternatives to the query at half weight; the answerer and
+  verifier treat any alternative as a match. I had seen the 10 development
+  paraphrases when I wrote it. That is the main reason not to trust the
+  development score.
+- **Neighbour sections.** The answerer may also quote from the other sections
+  of the pages the search found. The best-matching section of a page is often
+  next to the one with the answer. hit@5 is still measured on the 5 search
+  results alone.
+- **Answer type.** A "how many / how long / how often" question prefers a
+  sentence that contains a number. This is what fixed `q11`.
+- **Name check, in code.** A capitalised word in the question that is not the
+  first word of a sentence is treated as a name. If the cited chunks do not
+  mention it, the answer is refused (`entity_not_in_evidence`). This is what
+  fixed `q28`: the pricing page does not say "Enterprise".
+- **Unknown words.** The index knows its vocabulary. A question word that the
+  handbook never uses, under any wording in the glossary, counts double when
+  the verifier measures how much of the question the evidence covers.
 
 ## Failure modes and their guards
 
@@ -95,7 +131,8 @@ Each row is exercised by a test in `tests/` that runs the real code path.
 
 | Failure | Guard | What a run shows |
 | --- | --- | --- |
-| Retrieval gets worse after a change | `eval --gate` with fixed thresholds | `--degrade retrieval` (8 hash buckets, no IDF) drops hit@5 to 0.231 and the command exits 1. In CI that blocks the merge. |
+| Retrieval gets worse after a change | `eval --gate` with fixed thresholds | `--degrade retrieval` (8 hash buckets, no IDF) drops hit@5 to 0.269 and the command exits 1. In CI that blocks the merge. |
+| Question about a plan, product or place the handbook never mentions | Name check in code; unknown words weigh double in the verifier | "Enterprise plan", "Platinum plan", "Klingon": refused. Lower-case names are only caught by the weaker second rule |
 | Provider timeout | Up to 3 attempts, backoff 0.05 s then 0.1 s | `retry` events with `attempt` and `backoff_s` |
 | Provider down | After 3 failed attempts, a second provider takes the call | `fallback` event with `from`, `to`, `reason` |
 | Output is not JSON, or JSON of the wrong shape | Pydantic schema, then at most 2 repair requests, then fallback | `schema_reject`, `repair`; the repair counter is tested to stop at 2 |
@@ -123,9 +160,13 @@ has no idea it is being tested.
 
 ## What an offline scripted run does not prove
 
-- **Answer quality.** The scripted provider picks the sentence that shares
-  the most words with the question. It does not read. Nothing here says how
+- **Answer quality.** The scripted provider picks the sentence that covers
+  the most question words, with a hand-written synonym list. It does not read. Nothing here says how
   well any real model answers, plans or verifies.
+- **Understanding of rephrased questions in general.** The glossary covers
+  the wordings its author thought of. A real system would use embeddings or
+  a model; the glossary shows the plumbing for query expansion, not a
+  solution to paraphrase.
 - **That a real model can be repaired.** The scripted "repair" simply redoes
   the task. Whether a real model fixes its JSON when shown the validation
   error, and how often, is not measured. The loop and its limit are tested;

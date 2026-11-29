@@ -11,6 +11,7 @@ class _Strict(BaseModel):
 class SearchArgs(_Strict):
     query: str = Field(min_length=1, max_length=300)
     k: int = Field(ge=1, le=10)
+    expand: list[str] = Field(default=[], max_length=200)  # other wordings of the query's terms
 
 
 class OutboxWriteArgs(_Strict):

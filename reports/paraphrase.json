@@ -13,75 +13,78 @@
     "questions": 10,
     "answerable": 10,
     "unanswerable": 0,
-    "hit_at_5": 0.4,
-    "citation_correctness": 0.0,
-    "keyword_match": 0.0,
+    "hit_at_5": 0.8,
+    "citation_correctness": 0.6,
+    "keyword_match": 0.5,
     "refusal_correctness": null,
-    "false_refusals": 10,
+    "false_refusals": 3,
     "gate_passed": false
   },
   "questions": [
     {
       "id": "p01",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
-        "payment-methods",
-        "payment-gateway",
-        "customer-portal",
-        "failed-payments"
+        "free-trial",
+        "late-fees"
       ],
-      "citations": [],
-      "hit_at_5": false,
-      "citation_correct": false,
-      "keyword_match": false,
+      "citations": [
+        "free-trial"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
       "refusal_correct": null
     },
     {
       "id": "p02",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
-        "credit-notes",
-        "expenses",
-        "payment-gateway",
-        "accounting-sync",
+        "billing-cycle",
+        "refunds",
         "plans-and-pricing"
       ],
-      "citations": [],
-      "hit_at_5": false,
-      "citation_correct": false,
-      "keyword_match": false,
+      "citations": [
+        "refunds"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
+      "keyword_match": true,
       "refusal_correct": null
     },
     {
       "id": "p03",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
-        "payment-methods",
         "failed-payments",
-        "billing-cycle",
-        "payment-gateway",
-        "taxes-and-vat"
+        "payment-methods",
+        "free-trial",
+        "payment-gateway"
       ],
-      "citations": [],
+      "citations": [
+        "failed-payments"
+      ],
       "hit_at_5": true,
-      "citation_correct": false,
-      "keyword_match": false,
+      "citation_correct": true,
+      "keyword_match": true,
       "refusal_correct": null
     },
     {
       "id": "p04",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
         "email-delivery",
         "billing-cycle",
-        "payment-methods",
-        "recurring-invoices"
+        "csv-import",
+        "accounting-sync"
       ],
-      "citations": [],
+      "citations": [
+        "csv-import"
+      ],
       "hit_at_5": false,
       "citation_correct": false,
       "keyword_match": false,
@@ -92,9 +95,9 @@
       "answerable": true,
       "status": "refused",
       "retrieved_doc_ids": [
-        "webhooks",
+        "free-trial",
         "api-rate-limits",
-        "single-sign-on"
+        "webhooks"
       ],
       "citations": [],
       "hit_at_5": true,
@@ -109,7 +112,7 @@
       "retrieved_doc_ids": [
         "single-sign-on",
         "password-reset",
-        "security-overview"
+        "audit-log"
       ],
       "citations": [],
       "hit_at_5": false,
@@ -120,32 +123,36 @@
     {
       "id": "p07",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
+        "api-rate-limits",
         "invoice-templates",
         "payment-methods",
-        "user-roles",
-        "api-rate-limits"
+        "user-roles"
       ],
-      "citations": [],
+      "citations": [
+        "user-roles"
+      ],
       "hit_at_5": true,
-      "citation_correct": false,
-      "keyword_match": false,
+      "citation_correct": true,
+      "keyword_match": true,
       "refusal_correct": null
     },
     {
       "id": "p08",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
         "payment-gateway",
-        "payment-methods",
-        "migration-partner-notes"
+        "migration-partner-notes",
+        "payment-methods"
       ],
-      "citations": [],
+      "citations": [
+        "payment-gateway"
+      ],
       "hit_at_5": true,
-      "citation_correct": false,
-      "keyword_match": false,
+      "citation_correct": true,
+      "keyword_match": true,
       "refusal_correct": null
     },
     {
@@ -154,12 +161,13 @@
       "status": "refused",
       "retrieved_doc_ids": [
         "webhooks",
+        "payment-reminders",
         "mobile-app",
-        "api-keys",
-        "accounting-sync"
+        "late-fees",
+        "api-keys"
       ],
       "citations": [],
-      "hit_at_5": false,
+      "hit_at_5": true,
       "citation_correct": false,
       "keyword_match": false,
       "refusal_correct": null
@@ -167,14 +175,17 @@
     {
       "id": "p10",
       "answerable": true,
-      "status": "refused",
+      "status": "answered",
       "retrieved_doc_ids": [
         "customers-and-contacts",
+        "data-retention",
         "accounting-sync"
       ],
-      "citations": [],
-      "hit_at_5": false,
-      "citation_correct": false,
+      "citations": [
+        "data-retention"
+      ],
+      "hit_at_5": true,
+      "citation_correct": true,
       "keyword_match": false,
       "refusal_correct": null
     }

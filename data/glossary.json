@@ -1,0 +1,595 @@
+{
+ "about": "Everyday words and the handbook's words for the same thing. Written from the handbook's vocabulary, topic by topic. Each list is one group of interchangeable terms; matching is done on stemmed words. Used for query expansion and for matching questions to sentences.",
+ "groups": [
+  [
+   "refund",
+   "money back",
+   "reimburse",
+   "reimbursement",
+   "repay",
+   "pay back"
+  ],
+  [
+   "annual",
+   "yearly",
+   "per year",
+   "a year",
+   "twelve-month"
+  ],
+  [
+   "monthly",
+   "per month",
+   "a month",
+   "each month"
+  ],
+  [
+   "invoice",
+   "bill"
+  ],
+  [
+   "customer",
+   "client",
+   "buyer"
+  ],
+  [
+   "plan",
+   "tier",
+   "package",
+   "subscription"
+  ],
+  [
+   "cost",
+   "price",
+   "pricing"
+  ],
+  [
+   "charge",
+   "payment attempt"
+  ],
+  [
+   "fail",
+   "decline",
+   "reject",
+   "unsuccessful",
+   "not go through"
+  ],
+  [
+   "retry",
+   "try again",
+   "reattempt",
+   "attempt again"
+  ],
+  [
+   "suspend",
+   "freeze",
+   "deactivate",
+   "shut off",
+   "block"
+  ],
+  [
+   "trial",
+   "try",
+   "try out",
+   "test period",
+   "evaluation"
+  ],
+  [
+   "free",
+   "without paying",
+   "no charge",
+   "at no cost"
+  ],
+  [
+   "upgrade",
+   "move up",
+   "bigger plan"
+  ],
+  [
+   "downgrade",
+   "move down",
+   "smaller plan",
+   "lower plan"
+  ],
+  [
+   "card",
+   "credit card",
+   "debit card"
+  ],
+  [
+   "accept",
+   "take"
+  ],
+  [
+   "due",
+   "payable"
+  ],
+  [
+   "overdue",
+   "late",
+   "past due",
+   "unpaid",
+   "outstanding"
+  ],
+  [
+   "reminder",
+   "remind",
+   "follow-up",
+   "chase"
+  ],
+  [
+   "late fee",
+   "penalty",
+   "late charge"
+  ],
+  [
+   "tax",
+   "vat",
+   "sales tax",
+   "gst"
+  ],
+  [
+   "exchange rate",
+   "conversion rate",
+   "fx rate"
+  ],
+  [
+   "currency",
+   "currencies",
+   "foreign money"
+  ],
+  [
+   "credit note",
+   "credit memo"
+  ],
+  [
+   "correct",
+   "fix",
+   "amend",
+   "rectify"
+  ],
+  [
+   "edit",
+   "modify",
+   "alter",
+   "change"
+  ],
+  [
+   "mistake",
+   "error",
+   "wrong",
+   "typo"
+  ],
+  [
+   "estimate",
+   "quote",
+   "quotation",
+   "proposal"
+  ],
+  [
+   "valid",
+   "good for",
+   "usable"
+  ],
+  [
+   "expire",
+   "lapse",
+   "run out",
+   "time out"
+  ],
+  [
+   "payout",
+   "pay out",
+   "settlement",
+   "deposit"
+  ],
+  [
+   "reach",
+   "arrive",
+   "show up"
+  ],
+  [
+   "gateway",
+   "payment processor",
+   "payment provider"
+  ],
+  [
+   "platform fee",
+   "commission",
+   "cut"
+  ],
+  [
+   "markup",
+   "margin",
+   "surcharge"
+  ],
+  [
+   "expense",
+   "spending",
+   "purchase",
+   "outlay"
+  ],
+  [
+   "receipt",
+   "proof of purchase",
+   "slip"
+  ],
+  [
+   "teammate",
+   "colleague",
+   "coworker",
+   "team member",
+   "staff",
+   "employee"
+  ],
+  [
+   "invite",
+   "invitation"
+  ],
+  [
+   "seat",
+   "licence",
+   "license",
+   "user slot"
+  ],
+  [
+   "role",
+   "permission",
+   "access level",
+   "rights"
+  ],
+  [
+   "allow",
+   "can",
+   "may",
+   "permit",
+   "able",
+   "let"
+  ],
+  [
+   "cannot",
+   "not allowed",
+   "forbidden",
+   "unable"
+  ],
+  [
+   "two-factor authentication",
+   "2fa",
+   "mfa",
+   "two-step verification",
+   "multi-factor authentication",
+   "second step"
+  ],
+  [
+   "authenticator app",
+   "authenticator",
+   "totp",
+   "code app"
+  ],
+  [
+   "backup code",
+   "recovery code"
+  ],
+  [
+   "single sign-on",
+   "sso",
+   "saml"
+  ],
+  [
+   "sign in",
+   "log in",
+   "login",
+   "sign-in",
+   "log on"
+  ],
+  [
+   "password",
+   "passcode",
+   "credentials"
+  ],
+  [
+   "lock",
+   "lockout",
+   "locked out"
+  ],
+  [
+   "reset",
+   "recover",
+   "forgot"
+  ],
+  [
+   "breach",
+   "leak",
+   "hack",
+   "compromise"
+  ],
+  [
+   "protect",
+   "secure",
+   "safeguard",
+   "defend"
+  ],
+  [
+   "encrypt",
+   "encryption",
+   "cipher"
+  ],
+  [
+   "owner",
+   "account holder"
+  ],
+  [
+   "delete",
+   "erase",
+   "remove",
+   "wipe"
+  ],
+  [
+   "workspace",
+   "account",
+   "organisation",
+   "organization"
+  ],
+  [
+   "keep",
+   "retain",
+   "retention",
+   "store",
+   "hold",
+   "save"
+  ],
+  [
+   "data",
+   "records",
+   "information"
+  ],
+  [
+   "import",
+   "upload",
+   "bring in",
+   "load"
+  ],
+  [
+   "migrate",
+   "migration",
+   "switch over",
+   "move over"
+  ],
+  [
+   "export",
+   "download",
+   "extract",
+   "take out"
+  ],
+  [
+   "csv",
+   "spreadsheet",
+   "xlsx",
+   "excel"
+  ],
+  [
+   "row",
+   "line",
+   "entry"
+  ],
+  [
+   "duplicate",
+   "repeat",
+   "double",
+   "twice"
+  ],
+  [
+   "backup",
+   "snapshot"
+  ],
+  [
+   "audit log",
+   "activity log",
+   "audit trail",
+   "history"
+  ],
+  [
+   "report",
+   "analytics",
+   "statistics"
+  ],
+  [
+   "aged receivables",
+   "debtors",
+   "outstanding invoices"
+  ],
+  [
+   "api key",
+   "token",
+   "access token",
+   "secret key"
+  ],
+  [
+   "rate limit",
+   "throttle",
+   "throttling",
+   "quota",
+   "request limit"
+  ],
+  [
+   "request",
+   "call"
+  ],
+  [
+   "software",
+   "script",
+   "program",
+   "code",
+   "integration",
+   "bot"
+  ],
+  [
+   "webhook",
+   "callback",
+   "event notification"
+  ],
+  [
+   "delivery",
+   "deliver",
+   "send",
+   "dispatch"
+  ],
+  [
+   "signature",
+   "sign",
+   "hmac"
+  ],
+  [
+   "sync",
+   "synchronise",
+   "synchronize",
+   "synchronisation"
+  ],
+  [
+   "ledger",
+   "bookkeeping software",
+   "accounting software",
+   "books"
+  ],
+  [
+   "portal",
+   "self-service page",
+   "customer area"
+  ],
+  [
+   "email",
+   "mail",
+   "message"
+  ],
+  [
+   "spam",
+   "junk"
+  ],
+  [
+   "bounce",
+   "undelivered",
+   "not delivered"
+  ],
+  [
+   "mobile app",
+   "phone app",
+   "smartphone",
+   "ios",
+   "android"
+  ],
+  [
+   "offline",
+   "no connection",
+   "without internet",
+   "no signal"
+  ],
+  [
+   "timer",
+   "stopwatch",
+   "clock"
+  ],
+  [
+   "time tracking",
+   "timesheet",
+   "tracked hours",
+   "billable hours"
+  ],
+  [
+   "template",
+   "layout",
+   "design"
+  ],
+  [
+   "logo",
+   "branding",
+   "brand"
+  ],
+  [
+   "recurring",
+   "repeating",
+   "automatic",
+   "scheduled",
+   "standing"
+  ],
+  [
+   "schedule",
+   "cadence",
+   "frequency",
+   "interval"
+  ],
+  [
+   "automatically",
+   "by itself",
+   "on its own",
+   "auto"
+  ],
+  [
+   "support",
+   "help",
+   "helpdesk",
+   "customer service",
+   "assistance"
+  ],
+  [
+   "phone",
+   "telephone",
+   "hotline"
+  ],
+  [
+   "reply",
+   "response",
+   "answer",
+   "respond",
+   "get back"
+  ],
+  [
+   "outage",
+   "downtime",
+   "incident",
+   "down"
+  ],
+  [
+   "maximum",
+   "max",
+   "most",
+   "largest",
+   "highest",
+   "at most",
+   "up to",
+   "more than",
+   "upper limit",
+   "cap",
+   "limit"
+  ],
+  [
+   "minimum",
+   "min",
+   "least",
+   "lowest",
+   "at least"
+  ],
+  [
+   "see",
+   "view",
+   "look at",
+   "read"
+  ],
+  [
+   "create",
+   "make",
+   "set up",
+   "generate"
+  ],
+  [
+   "start",
+   "begin",
+   "launch"
+  ],
+  [
+   "end",
+   "finish",
+   "stop",
+   "terminate",
+   "cancel"
+  ]
+ ]
+}

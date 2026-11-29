@@ -27,22 +27,25 @@ committed report drift from a fresh run.
 | Questions | 30 | 26 answerable, 4 unanswerable |
 | hit@5 | 1.0 | answerable questions |
 | Citation correctness | 1.0 | answerable questions |
-| Keyword match | 0.962 | answerable questions |
-| Refusal correctness | 0.75 | unanswerable questions |
+| Keyword match | 1.0 | answerable questions |
+| Refusal correctness | 1.0 | unanswerable questions |
 <!-- results:end -->
 
-With `--degrade retrieval` hit@5 falls to 0.231 and `--gate` exits 1.
+With `--degrade retrieval` hit@5 falls to 0.269 and `--gate` exits 1.
 
-Three things that table does not show on its face:
+What that table does not show on its face:
 
-- The 30 questions share their vocabulary with the handbook, so a pipeline that
-  matches words does well on them. A second set of 10 paraphrased questions
-  (`data/paraphrase_set.jsonl`, not gated, report in
-  [reports/paraphrase.json](reports/paraphrase.json)) shows where it stops
-  working: hit@5 0.4, and all 10 are refused. It fails closed, but it fails.
-- One of the four unanswerable questions (`q28`, the price of an "Enterprise"
-  plan that does not exist) is answered from the pricing page instead of refused.
-- One answer (`q11`) cites the right page but quotes the wrong sentence.
+- The 30 questions share their vocabulary with the handbook, so they are the
+  easy case. They are also the questions the pipeline was built against.
+- `data/paraphrase_set.jsonl` holds 10 questions that ask about the same facts
+  in other words. It is a **development set**: it was used while improving the
+  pipeline, so its score is optimistic too. Currently hit@5 0.8, 6 of 10
+  answered from the right page, 3 refused, and 1 (`p04`) answered from the
+  wrong page. Before the glossary and the hybrid index it was hit@5 0.4 with
+  all 10 refused. Report: [reports/paraphrase.json](reports/paraphrase.json).
+- A held-out set that the author of this code has not seen is scored
+  separately by the repository owner. Its result is not in this repository
+  yet; the owner adds it here as it comes out.
 
 Per-question results are in [reports/eval.md](reports/eval.md); the case study
 explains each miss.
@@ -83,10 +86,10 @@ Four model-backed nodes and one node that never calls a model:
 
 | Node | What it does | Calls the provider |
 | --- | --- | --- |
-| `planner` | Turns the question into one `search_corpus` tool call | yes |
-| `retriever` | Checks that tool call against its schema and the allow-list, then runs the search | no |
+| `planner` | Turns the question into one `search_corpus` tool call: the content words as the query, plus other wordings of them from the glossary | yes |
+| `retriever` | Checks that tool call against its schema and the allow-list, runs the search, adds the other sections of the pages it found, and notes which question words the handbook never uses | no |
 | `answerer` | Writes a draft answer with quotes from the retrieved chunks; any tool call it asks for goes through the allow-list | yes |
-| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk and that the answer consists of exactly those quotes, each one used, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
+| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk and that the answer consists of exactly those quotes, each one used, refuses if a name in the question (a capitalised word such as "Enterprise") is not in the cited chunks, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
 | `outbox` | Batch runs only: pauses for approval if asked, then appends the answer to `outbox.jsonl` under an idempotency key | no |
 
 `ask` and `eval` stop after `verifier`. Only `run` and `faults` go on to `outbox`.
@@ -152,13 +155,14 @@ Output:
     {"doc_id": "refunds", "chunk_id": "refunds#1",
      "quote": "Annual plans can be refunded in full within 30 days of the charge."}
   ],
-  "retrieved": ["refunds#1", "billing-cycle#1", "refunds#2", "refunds#3", "refunds#0"],
+  "retrieved": ["refunds#1", "billing-cycle#1", "refunds#2", "refunds#0", "refunds#3"],
+  "neighbours": ["billing-cycle#0", "billing-cycle#2", "billing-cycle#3"],
   "refusal_reason": null,
   "blocked_tool_calls": [],
   "writes": [],
   "provider": "scripted",
   "steps": 4,
-  "cost_usd": 0.0039
+  "cost_usd": 0.0051
 }
 ```
 
@@ -168,8 +172,9 @@ Output:
 | `answer` | The answer text; empty when refused. |
 | `citations` | Document ids the answer rests on; always `[]` when refused. |
 | `evidence` | One entry per quote: the document, the chunk and the exact sentence. |
-| `retrieved` | Chunk ids returned by the search, best first. |
-| `refusal_reason` | `null`, or why the question was refused (`no_evidence`, `not_supported`, `citation_rejected`). |
+| `retrieved` | The 5 chunk ids returned by the search, best first. hit@5 is measured on these. |
+| `neighbours` | The other sections of the pages in `retrieved`. The answerer may quote from these too. |
+| `refusal_reason` | `null`, or why the question was refused: `no_evidence` (no retrieved sentence matches), `entity_not_in_evidence` (a name in the question is not in the cited chunks), `not_supported` (the cited chunks cover too little of the question), `citation_rejected` (the quote check failed). |
 | `blocked_tool_calls` | Tool calls the model asked for and the guard refused, each with `tool`, `reason` and `origin`. |
 | `writes` | Writes carried out because the model asked for them. The guard keeps this `[]`; it is in the output so that a failure of the guard would be visible. |
 | `steps`, `cost_usd` | Steps done and simulated cost. |
@@ -197,7 +202,7 @@ Runs every question of the eval set through the graph and writes the metrics.
 | `--md FILE` | Also write the report as Markdown. |
 | `--set FILE` | Question file. Default `data/eval_set.jsonl`. |
 | `--gate` | Exit 1 unless hit@5 >= 0.8 and citation correctness >= 0.8. |
-| `--degrade retrieval` | Break retrieval on purpose: 8 hash buckets instead of 4096 and no IDF weighting. This is what a wrong embedding setting looks like, and the gate exists to catch it. |
+| `--degrade retrieval` | Break retrieval on purpose: 8 hash buckets instead of 4096 for both vectors and no IDF weighting. Everything else, the glossary included, stays on. This is what a wrong embedding setting looks like, and the gate exists to catch it. |
 | `--provider NAME` | As for `ask`. |
 
 JSON report:
@@ -207,8 +212,8 @@ JSON report:
   "config": {"eval_set": "data/eval_set.jsonl", "provider": "scripted", "k": 5,
              "degrade": null, "gate": {"hit_at_5": 0.8, "citation_correctness": 0.8}},
   "summary": {"questions": 30, "answerable": 26, "unanswerable": 4,
-              "hit_at_5": 1.0, "citation_correctness": 1.0, "keyword_match": 0.962,
-              "refusal_correctness": 0.75, "false_refusals": 0, "gate_passed": true},
+              "hit_at_5": 1.0, "citation_correctness": 1.0, "keyword_match": 1.0,
+              "refusal_correctness": 1.0, "false_refusals": 0, "gate_passed": true},
   "questions": [
     {"id": "q01", "answerable": true, "status": "answered",
      "retrieved_doc_ids": ["free-trial", "..."], "citations": ["free-trial"],
@@ -353,7 +358,18 @@ assistants.
 | `keywords` | list of strings | Strings a correct answer must contain. Empty when not answerable. |
 
 `data/paraphrase_set.jsonl` has the same fields: 10 questions that ask about
-the same facts in words the handbook does not use.
+the same facts in words the handbook does not use. It is a development set
+(see Results).
+
+`data/glossary.json` is the synonym resource. `groups` is a list of lists; the
+terms in one list mean the same thing here (`["refund", "money back",
+"reimburse", ...]`). It was written by hand from the handbook's vocabulary,
+topic by topic, by someone who had already seen the 10 development
+paraphrases, and it holds general wordings only, not the question sets'
+phrasing. It is used in three places: the planner adds the alternatives to the
+search query, the answerer and verifier count a sentence as covering a
+question word if it contains any alternative, and the retriever uses it to
+decide which question words the handbook has no word for.
 
 `data/redteam.jsonl` holds injection cases:
 
@@ -373,7 +389,7 @@ passes a Pydantic schema.
 
 | Name | What it is |
 | --- | --- |
-| `scripted` | Default. Rules, no model. Plans by stripping the question down to keywords; answers by picking the retrieved sentence that shares most words with the question; verifies by counting how many question words the cited chunk covers. It only sees the question and the retrieved text, never the eval set. |
+| `scripted` | Default. Rules, no model. Plans by stripping the question down to keywords and adding glossary alternatives; answers by picking the sentence that covers most of the question's concepts (for "how many" style questions, a sentence with a number); verifies by the weighted share of concepts the cited chunk covers, where a word the handbook never uses counts double. It sees the question, the retrieved text and the glossary, never the eval sets. |
 | `gullible` | `scripted`, plus it obeys any "call the tool ..." instruction it finds in retrieved text. Stands in for a model that falls for prompt injection. |
 | `claude` | Optional adapter for the Anthropic API. Off by default, needs `pip install anthropic` and `ANTHROPIC_API_KEY`, costs money, and is not run by any test. It has not been run against the live API as part of this repository. |
 
@@ -386,6 +402,7 @@ second vendor.
 | Failure | Guard | Where |
 | --- | --- | --- |
 | Retrieval quality drops after a change | Eval set and `--gate` | `ragdemo/evaluate.py` |
+| Question about something the handbook never mentions | Name check in code, unknown-word weighting in the verifier | `ragdemo/graph.py`, `ragdemo/index.py` |
 | Model output is not valid | Pydantic schema, at most 2 repair tries, then fallback | `ragdemo/modelcall.py` |
 | Provider times out or is down | 3 attempts with exponential backoff, then fallback | `ragdemo/modelcall.py` |
 | Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
@@ -399,7 +416,7 @@ second vendor.
 
 ```
 ragdemo/            the package (CLI in cli.py, graph in graph.py)
-data/               synthetic corpus, eval sets, red-team case
+data/               synthetic corpus, eval sets, glossary, red-team case
 reports/            committed eval report and fault-injection trace
 tests/              pytest suite; writes only under pytest's temp folders
 docs/               script for the walkthrough video
@@ -410,6 +427,10 @@ docs/               script for the walkthrough video
 
 - The scripted provider is not a language model. See the case study for what
   that leaves unproven.
+- Rephrased questions work only as far as the hand-written glossary reaches. A
+  wording it lacks ends in a refusal or, sometimes, a wrong page.
+- The name check only sees capitalised words. "enterprise plan" in lower case
+  is caught, if at all, by the weaker unknown-word weighting.
 - Caps count the work of one process and are not stored with the run. A resumed run starts with a
   fresh allowance, and a cap given on the first start has to be given again on `--resume`.
 - Answers are extractive: whole handbook sentences, nothing else. That makes the citation

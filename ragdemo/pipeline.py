@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 
 from ragdemo.budget import Budget
+from ragdemo.glossary import load_glossary
 from ragdemo.corpus import load_chunks
 from ragdemo.graph import Deps, build_graph
 from ragdemo.index import Index, build_index
@@ -26,7 +27,7 @@ def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None,
     return Deps(
         call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep),
         tools=ToolBox(Index(workdir / "index.sqlite"), outbox, tracer, enforce_allow_list),
-        outbox=outbox, tracer=tracer, budget=budget, run_id=run_id,
+        outbox=outbox, tracer=tracer, budget=budget, glossary=load_glossary(), run_id=run_id,
         require_approval=require_approval,
         done_steps=set(done_steps or ()),
     )
@@ -44,6 +45,7 @@ def answer_question(deps: Deps, qid: str, question: str) -> dict:
         "citations": state["result"]["citations"],
         "evidence": state["result"]["evidence"],
         "retrieved": [chunk["chunk_id"] for chunk in state["retrieved"]],
+        "neighbours": [chunk["chunk_id"] for chunk in state["neighbours"]],
         "refusal_reason": state["result"]["refusal_reason"],
         "blocked_tool_calls": state["blocked"],
         "writes": state["writes"],

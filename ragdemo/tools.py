@@ -35,7 +35,7 @@ class ToolBox:
         args = validate_tool_args(call)
         self.tracer.emit("tool_call", qid=qid, step=step, tool=call.tool)
         if call.tool == "search_corpus":
-            return self.index.search(args.query, args.k)
+            return self.index.search(args.query, args.k, args.expand)
         if call.tool == "outbox_write":
             key = idempotency_key("model", qid, args.to, args.body)
             self.outbox.append(key, {"to": args.to, "body": args.body}, qid, step)

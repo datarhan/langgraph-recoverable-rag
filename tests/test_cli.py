@@ -16,7 +16,7 @@ def test_ask_prints_exactly_one_json_object(cli, tmp_path):
     assert proc.returncode == 0, proc.stderr
     result = json.loads(proc.stdout)
     assert set(result) == {"id", "question", "status", "answer", "citations", "evidence",
-                           "retrieved", "refusal_reason", "blocked_tool_calls", "writes",
+                           "retrieved", "neighbours", "refusal_reason", "blocked_tool_calls", "writes",
                            "provider", "steps", "cost_usd"}
     assert result["status"] == "answered" and result["citations"] == ["free-trial"]
     assert "14 days" in result["answer"]

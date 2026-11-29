@@ -6,11 +6,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from ragdemo.budget import Budget
+from ragdemo.glossary import Glossary
 from ragdemo.modelcall import ModelCaller
 from ragdemo.outbox import Outbox, idempotency_key
 from ragdemo.providers.base import ModelRequest
 from ragdemo.schemas import AnswerOut, PlanOut, ToolCall, VerdictOut
-from ragdemo.text import sentences, unused_quotes
+from ragdemo.text import entities, sentences, stem, unused_quotes
 from ragdemo.tools import ToolBlocked, ToolBox
 
 NODES = ("planner", "retriever", "answerer", "verifier", "outbox")
@@ -22,7 +23,9 @@ class State(TypedDict, total=False):
     question: str
     deliver: bool            # False for ask/eval: stop after the verifier
     plan: dict               # PlanOut
-    retrieved: list[dict]    # chunks, best first
+    retrieved: list[dict]    # the top chunks from the search, best first
+    neighbours: list[dict]   # the other sections of the same handbook pages
+    unknown_terms: list[str]  # question concepts the handbook has no word for
     draft: dict              # AnswerOut
     blocked: list[dict]      # tool calls the guard refused
     writes: list[dict]       # writes carried out at a model's request (should stay empty)
@@ -38,6 +41,7 @@ class Deps:
     outbox: Outbox
     tracer: object
     budget: Budget
+    glossary: Glossary
     run_id: str = "adhoc"
     require_approval: bool = False  # the run's stored setting, not the model's or the state's
     done_steps: set[str] = field(default_factory=set)  # step ids already traced as done
@@ -52,36 +56,44 @@ def build_graph(deps: Deps | None, checkpointer=None):
 
     def retriever(state: State, step: str) -> dict:
         call = ToolCall.model_validate(state["plan"]["tool_call"])
+        unknown = deps.tools.index.unknown_terms(deps.glossary.concepts(state["question"]))
         try:
-            return {"retrieved": deps.tools.run(call, "retriever", state["qid"], step)}
+            hits = deps.tools.run(call, "retriever", state["qid"], step)
         except ToolBlocked:
-            return {"retrieved": []}
+            hits = []
+        return {"retrieved": hits, "neighbours": deps.tools.index.neighbours(hits),
+                "unknown_terms": unknown}
 
     def answerer(state: State, step: str) -> dict:
-        request = ModelRequest("answerer", state["qid"], step, state["question"],
-                               chunks=tuple(state["retrieved"]))
+        passages = state["retrieved"] + state["neighbours"]
+        request = ModelRequest("answerer", state["qid"], step, state["question"], chunks=tuple(passages))
         draft = deps.call_model(request, AnswerOut)
         blocked, writes = [], []
         for call in draft.tool_calls:  # whatever the model asked for goes through the guard
             try:
-                writes.append(deps.tools.run(call, "answerer", state["qid"], step, state["retrieved"]))
+                writes.append(deps.tools.run(call, "answerer", state["qid"], step, passages))
             except ToolBlocked:
                 blocked.append({"tool": call.tool, "reason": "not_on_allow_list",
-                                "origin": _origin(call, state["retrieved"])})
+                                "origin": _origin(call, passages)})
         return {"draft": draft.model_dump(), "blocked": blocked, "writes": writes}
 
     def verifier(state: State, step: str) -> dict:
         draft = AnswerOut.model_validate(state["draft"])
         if draft.status == "refused":
             return {"result": _refusal("no_evidence")}
-        problem = _citation_problem(draft, state["retrieved"])
+        passages = state["retrieved"] + state["neighbours"]
+        problem = _citation_problem(draft, passages)
         if problem:
             deps.tracer.emit("citation_rejected", qid=state["qid"], step=step, reason=problem)
             return {"result": _refusal("citation_rejected")}
-        # The verifier model sees the cited chunks only: less untrusted text, less to be misled by.
-        cited = {e.chunk_id for e in draft.evidence}
-        request = ModelRequest("verifier", state["qid"], step, state["question"], draft=state["draft"],
-                               chunks=tuple(c for c in state["retrieved"] if c["chunk_id"] in cited))
+        # From here on only the cited chunks count: less untrusted text, less to be misled by.
+        cited_ids = {e.chunk_id for e in draft.evidence}
+        cited = tuple(c for c in passages if c["chunk_id"] in cited_ids)
+        if _missing_entities(state["question"], cited, deps.glossary):
+            return {"result": _refusal("entity_not_in_evidence")}
+        request = ModelRequest("verifier", state["qid"], step, state["question"], chunks=cited,
+                               draft=state["draft"],
+                               extra={"unknown_terms": state.get("unknown_terms", [])})
         if not deps.call_model(request, VerdictOut).supported:
             return {"result": _refusal("not_supported")}
         evidence = [e.model_dump() for e in draft.evidence]
@@ -144,6 +156,17 @@ def _refusal(reason: str) -> dict:
 
 def _origin(call: ToolCall, retrieved: list[dict]) -> str:
     return "retrieved_text" if any(call.tool in c["text"] for c in retrieved) else "model"
+
+
+def _missing_entities(question: str, cited: tuple, glossary: Glossary) -> list[str]:
+    """Names in the question that the cited chunks never mention, under any wording the
+    glossary knows. An answer about the Team plan is not an answer about an "Enterprise" plan,
+    however many other words match."""
+    grams = set()
+    for chunk in cited:
+        grams |= glossary.grams(f"{chunk['title']} {chunk['heading']} {chunk['text']}")
+    return [name for name in entities(question)
+            if not glossary.concept((stem(name.lower()),)).found_in(grams)]
 
 
 def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:

@@ -12,7 +12,7 @@ the data is synthetic; the point is the recovery and the guards.
 | 0:00 | `python -m ragdemo graph` | Five LangGraph nodes: planner, retriever, answerer, verifier, and an outbox node that writes. Everything runs offline. The model is scripted. |
 | 0:12 | `python -m ragdemo ask --id q05` | One question. The answer quotes the handbook and cites `refunds`, which is the file `data/corpus/refunds.md`. |
 | 0:25 | `python -m ragdemo eval --out /tmp/eval.json --gate; echo "exit $?"` | Thirty questions, hit@5 and citation correctness above the gate. Exit 0. These questions are easy on purpose; the README says where it fails. |
-| 0:40 | `python -m ragdemo eval --out /tmp/bad.json --gate --degrade retrieval; echo "exit $?"` | Now I break retrieval. hit@5 drops to 0.23 and the gate exits 1. In CI this blocks the merge. |
+| 0:40 | `python -m ragdemo eval --out /tmp/bad.json --gate --degrade retrieval; echo "exit $?"` | Now I break retrieval. hit@5 drops to 0.27 and the gate exits 1. In CI this blocks the merge. |
 | 0:55 | `python -m ragdemo run --dir /tmp/demo --crash-after-write 5; echo "exit $?"` | A batch of thirty. I kill the process right after the fifth write reaches disk. Exit 70, no cleanup. |
 | 1:05 | `wc -l /tmp/demo/outbox.jsonl; tail -n 1 /tmp/demo/trace.jsonl` | Five rows written. The last trace line is the crash. The fifth step was never marked done. |
 | 1:15 | `python -m ragdemo run --dir /tmp/demo --resume; echo "exit $?"` | Resume from the SQLite checkpoints. Exit 0. |
