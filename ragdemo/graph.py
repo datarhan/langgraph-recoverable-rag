@@ -10,6 +10,7 @@ from ragdemo.modelcall import ModelCaller
 from ragdemo.outbox import Outbox, idempotency_key
 from ragdemo.providers.base import ModelRequest
 from ragdemo.schemas import AnswerOut, PlanOut, ToolCall, VerdictOut
+from ragdemo.text import made_of, sentences
 from ragdemo.tools import ToolBlocked, ToolBox
 
 NODES = ("planner", "retriever", "answerer", "verifier", "outbox")
@@ -20,7 +21,6 @@ class State(TypedDict, total=False):
     qid: str
     question: str
     deliver: bool            # False for ask/eval: stop after the verifier
-    require_approval: bool
     plan: dict               # PlanOut
     retrieved: list[dict]    # chunks, best first
     draft: dict              # AnswerOut
@@ -39,6 +39,7 @@ class Deps:
     tracer: object
     budget: Budget
     run_id: str = "adhoc"
+    require_approval: bool = False  # the run's stored setting, not the model's or the state's
     done_steps: set[str] = field(default_factory=set)  # step ids already traced as done
 
 
@@ -77,8 +78,10 @@ def build_graph(deps: Deps | None, checkpointer=None):
         if problem:
             deps.tracer.emit("citation_rejected", qid=state["qid"], step=step, reason=problem)
             return {"result": _refusal("citation_rejected")}
-        request = ModelRequest("verifier", state["qid"], step, state["question"],
-                               chunks=tuple(state["retrieved"]), draft=state["draft"])
+        # The verifier model sees the cited chunks only: less untrusted text, less to be misled by.
+        cited = {e.chunk_id for e in draft.evidence}
+        request = ModelRequest("verifier", state["qid"], step, state["question"], draft=state["draft"],
+                               chunks=tuple(c for c in state["retrieved"] if c["chunk_id"] in cited))
         if not deps.call_model(request, VerdictOut).supported:
             return {"result": _refusal("not_supported")}
         evidence = [e.model_dump() for e in draft.evidence]
@@ -89,7 +92,7 @@ def build_graph(deps: Deps | None, checkpointer=None):
     def outbox(state: State, step: str) -> dict:
         qid, result = state["qid"], state["result"]
         key = idempotency_key(deps.run_id, qid, "answer")
-        if state.get("require_approval"):
+        if deps.require_approval:
             # Pauses the graph here. On resume the node starts again from the top and
             # interrupt() returns the value passed to Command(resume=...).
             if interrupt({"qid": qid, "key": key}) != "approved":
@@ -144,7 +147,9 @@ def _origin(call: ToolCall, retrieved: list[dict]) -> str:
 
 
 def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
-    """Checked in code, not by a model: every quote must be verbatim text of a retrieved chunk."""
+    """Checked in code, not by a model. Every quote must be a whole sentence of a retrieved
+    chunk, and the answer must consist of those quotes and nothing else. This makes the
+    pipeline extractive on purpose: an answer cannot say more than what it cites."""
     by_id = {chunk["chunk_id"]: chunk for chunk in retrieved}
     for evidence in draft.evidence:
         chunk = by_id.get(evidence.chunk_id)
@@ -152,6 +157,8 @@ def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
             return f"{evidence.chunk_id} was not retrieved"
         if chunk["doc_id"] != evidence.doc_id:
             return f"{evidence.chunk_id} is not part of {evidence.doc_id}"
-        if evidence.quote not in chunk["text"].replace("\n", " "):
-            return f"quote not found in {evidence.chunk_id}"
+        if evidence.quote not in sentences(chunk["text"]):
+            return f"quote is not a whole sentence of {evidence.chunk_id}"
+    if not made_of(draft.answer, [e.quote for e in draft.evidence]):
+        return "answer contains text that is not one of its quotes"
     return None

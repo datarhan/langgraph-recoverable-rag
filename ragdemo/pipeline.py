@@ -15,7 +15,7 @@ from ragdemo.trace import MemoryTracer
 
 def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None, degrade=None,
                enforce_allow_list=True, sleep=time.sleep, crash_after=None, run_id="adhoc",
-               done_steps=None) -> Deps:
+               done_steps=None, require_approval=False) -> Deps:
     """Build the index in `workdir` and connect provider, guard, outbox and caps."""
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -27,6 +27,7 @@ def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None,
         call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep),
         tools=ToolBox(Index(workdir / "index.sqlite"), outbox, tracer, enforce_allow_list),
         outbox=outbox, tracer=tracer, budget=budget, run_id=run_id,
+        require_approval=require_approval,
         done_steps=set(done_steps or ()),
     )
 

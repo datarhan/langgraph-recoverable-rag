@@ -49,5 +49,16 @@ def content_terms(text: str) -> list[str]:
     return [stem(w) for w in content_words(text)]
 
 
+def made_of(answer: str, quotes: list[str]) -> bool:
+    """True if `answer` is nothing but `quotes`, joined by spaces, in any order."""
+    rest = answer.strip()
+    while rest:
+        used = next((q for q in quotes if q and rest.startswith(q)), None)
+        if used is None:
+            return False
+        rest = rest[len(used):].lstrip()
+    return bool(answer.strip())
+
+
 def sentences(text: str) -> list[str]:
     return [s.strip() for s in _SENTENCE_END.split(text.replace("\n", " ")) if s.strip()]

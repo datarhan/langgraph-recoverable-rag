@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,7 @@ name = "ragdemo"
 version = "0.1.0"
 description = "Recoverable multi-agent RAG on LangGraph with offline evals"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT"
 dependencies = ["langgraph", "langgraph-checkpoint-sqlite", "numpy", "pydantic"]
 
 [project.optional-dependencies]

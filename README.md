@@ -86,7 +86,7 @@ Four model-backed nodes and one node that never calls a model:
 | `planner` | Turns the question into one `search_corpus` tool call | yes |
 | `retriever` | Checks that tool call against its schema and the allow-list, then runs the search | no |
 | `answerer` | Writes a draft answer with quotes from the retrieved chunks; any tool call it asks for goes through the allow-list | yes |
-| `verifier` | Checks in code that every citation was retrieved and every quote is verbatim, then asks the provider whether the evidence covers the question; turns the draft into `answered` or `refused` | yes |
+| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk and that the answer consists of those quotes and nothing else, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
 | `outbox` | Batch runs only: pauses for approval if asked, then appends the answer to `outbox.jsonl` under an idempotency key | no |
 
 `ask` and `eval` stop after `verifier`. Only `run` and `faults` go on to `outbox`.
@@ -245,11 +245,11 @@ Every node is checkpointed in SQLite, so a batch that stops can be continued.
 | --- | --- |
 | `--dir DIR` | Required. Holds all state of the run (files below). |
 | `--resume` | Continue the run already in `--dir`. Without it `--dir` must not hold a run. |
-| `--require-approval` | Pause each question before its outbox write. The run exits 3 with nothing written. The setting is stored with the run, so a later `--resume` without `--approve` pauses again. |
+| `--require-approval` | Pause each question before its outbox write. The run exits 3 with nothing written. The setting is stored in `run.json`, so a later `--resume` without `--approve` pauses again. It can also be added on `--resume` to a run that began without it: writes not yet made then wait for approval, and the setting sticks. It cannot be taken away again. |
 | `--approve` | With `--resume`: approve the paused writes and carry them out. Without `--resume` it is a usage error (exit 2). |
 | `--crash-after-write N` | Kill the process with `os._exit(70)` straight after the Nth outbox row of this process is on disk. No cleanup code runs. |
-| `--max-steps N` | Stop after N steps in this process. Default 400. |
-| `--max-cost USD` | Stop when simulated cost in this process passes this. Default 1.00. |
+| `--max-steps N` | Stop after N steps in this process. Default 400. Not stored: every start, `--resume` included, uses the value given on that command line or the default. |
+| `--max-cost USD` | Stop when simulated cost in this process passes this. Default 1.00. Not stored, like `--max-steps`. |
 | `--provider NAME` | As for `ask`. Stored with the run; ignored on `--resume`. |
 
 Files in `--dir`:
@@ -319,7 +319,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
 | `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation. |
 | `repair` | `qid`, `step`, `provider`, `attempt` | The model was asked to fix its output (attempt 1 or 2). |
-| `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved or a quote that is not in the chunk. |
+| `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, or answer text that is not one of the quotes. |
 | `approval_required` | `qid`, `step`, `key` | The outbox write is waiting for approval. |
 | `approval_granted` | `qid`, `step`, `key` | The paused write was approved. |
 | `write` | `qid`, `step`, `key` | A row was appended to the outbox. |
@@ -393,7 +393,7 @@ second vendor.
 | A document tells the model to call a tool | Per-node allow-list; no model-facing node may write | `ragdemo/tools.py` |
 | A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
 | A write nobody signed off | LangGraph `interrupt()` before the write | `ragdemo/graph.py` |
-| Answer cites something it did not read | Citation and quote check in code | `ragdemo/graph.py` |
+| Answer cites something it did not read, or says more than it cites | Quote and answer check in code: answers are extractive | `ragdemo/graph.py` |
 
 ## Layout
 
@@ -410,7 +410,10 @@ docs/               script for the walkthrough video
 
 - The scripted provider is not a language model. See the case study for what
   that leaves unproven.
-- Caps count the work of one process. A resumed run starts with a fresh allowance.
+- Caps count the work of one process and are not stored with the run. A resumed run starts with a
+  fresh allowance, and a cap given on the first start has to be given again on `--resume`.
+- Answers are extractive: whole handbook sentences, nothing else. That makes the citation
+  check exact, and it rules out summaries and answers that combine facts in new words.
 - The outbox is a local file. The idempotency check and the append are not one
   atomic operation, which is safe only because a run folder has one writer.
 - The simulated cost is a character count turned into dollars at a made-up

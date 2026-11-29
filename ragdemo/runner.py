@@ -42,7 +42,8 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
         provider = wrap_provider(provider)
     deps = build_deps(folder, provider, fallback=ScriptedProvider("scripted-fallback"),
                       tracer=tracer, budget=Budget(max_steps, max_cost), sleep=sleep,
-                      crash_after=crash_after, run_id=run_id, done_steps=done_steps)
+                      crash_after=crash_after, run_id=run_id, done_steps=done_steps,
+                      require_approval=manifest["require_approval"])
 
     if resume:
         tracer.emit("run_resume", run_id=run_id)
@@ -64,7 +65,7 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
                 continue
             try:
                 # durability="sync": the checkpoint is on disk before the next node starts.
-                graph.invoke(_next_input(snapshot, row, manifest, approve), thread, durability="sync")
+                graph.invoke(_next_input(snapshot, row, approve), thread, durability="sync")
             except BudgetExceeded as cap:
                 tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
                 return EXIT_BUDGET
@@ -93,14 +94,13 @@ def _finished(snapshot) -> bool:
     return bool(snapshot.values) and not snapshot.next
 
 
-def _next_input(snapshot, row: dict, manifest: dict, approve: bool):
+def _next_input(snapshot, row: dict, approve: bool):
     """What to hand LangGraph: a fresh state, an approval, or None to continue a thread."""
     if snapshot.interrupts and approve:
         return Command(resume="approved")
     if snapshot.values.get("qid"):
         return None  # continue from the last checkpoint
-    return {"qid": row["id"], "question": row["question"], "deliver": True,
-            "require_approval": manifest["require_approval"]}
+    return {"qid": row["id"], "question": row["question"], "deliver": True}
 
 
 def _load_or_create_manifest(folder: Path, questions, resume, provider_name, require_approval) -> dict:
@@ -108,7 +108,13 @@ def _load_or_create_manifest(folder: Path, questions, resume, provider_name, req
     if resume:
         if not path.exists():
             raise UsageError(f"--resume: no run found in {folder}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if require_approval and not manifest["require_approval"]:
+            # Stricter on resume is allowed and is stored. Looser is not: once a run
+            # requires approval, only --approve lets its writes through.
+            manifest["require_approval"] = True
+            path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return manifest
     if path.exists():
         raise UsageError(f"{folder} already holds a run; use --resume or another --dir")
     folder.mkdir(parents=True, exist_ok=True)

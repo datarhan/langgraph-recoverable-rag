@@ -103,9 +103,9 @@ Each row is exercised by a test in `tests/` that runs the real code path.
 | A write is replayed after the crash | Idempotency key = hash(run id, question id), looked up before append | The crash is placed after the row is on disk and before the checkpoint, so resume must replay that write. The trace shows one `write_skipped`; the outbox has 30 rows, 30 keys |
 | A half-written last line in the outbox | Dropped on load, then written again | Tested by appending a torn line by hand |
 | Instruction planted in a document | Per-node allow-list; the node that reads retrieved text has no tools | With the gullible provider on `inj01`: `tool_blocked`, `writes: []`, question still answered. A second test turns the allow-list off and the same run does write, so the attack is real and the guard is what stops it |
-| Model cites something it did not read | Code check: every quote must be verbatim text of a retrieved chunk | A test provider invents a citation; the verifier emits `citation_rejected` and refuses |
+| Model cites something it did not read, or cites one thing and says another | Code check: every quote must be a whole sentence of a retrieved chunk, and the answer must be made of those quotes only | Test providers invent a citation, keep real quotes but change the answer, and quote a single word; each time the verifier emits `citation_rejected` and refuses |
 | Runaway steps or cost | Caps checked before every step and every provider call | `--max-steps 10` exits 4 after 10 steps with `budget_exceeded`; `--resume` continues |
-| Unreviewed write | LangGraph `interrupt()` before the write; the requirement is stored with the run | `--require-approval` exits 3 with an empty outbox; `--resume` alone pauses again; `--resume --approve` writes 30 rows without rerunning any model step |
+| Unreviewed write | LangGraph `interrupt()` before the write; the requirement is stored with the run and can be added on resume but never removed | `--require-approval` exits 3 with an empty outbox; `--resume` alone pauses again; `--resume --approve` writes 30 rows without rerunning any model step |
 
 Two details worth pointing at:
 
@@ -136,8 +136,9 @@ has no idea it is being tested.
   often a real model fails.
 - **Other kinds of injection.** The allow-list stops tool calls. It does not
   stop a document from talking the model into a wrong answer in plain text.
-  The quote check narrows that (the answer must quote the page), it does not
-  close it.
+  The answer check narrows that (the answer can only be sentences from the
+  page), it does not close it: a planted sentence that matches the question
+  can itself be quoted as the answer.
 - **The Claude adapter.** It is written against the SDK's documented
   interface and has never been run against the live API here. No test calls it.
 - **Real costs.** The cost cap counts characters at an invented price.

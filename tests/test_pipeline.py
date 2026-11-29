@@ -85,3 +85,64 @@ def test_cost_cap_stops_the_graph(tmp_path):
     with pytest.raises(BudgetExceeded) as err:
         answer_question(deps, "x4", "How long does the free trial last?")
     assert err.value.kind == "cost"
+
+
+def _tampering_provider(change):
+    class Tampered(ScriptedProvider):
+        name = "tampered"
+
+        def complete(self, request):
+            raw = super().complete(request)
+            if request.role != "answerer":
+                return raw
+            draft = json.loads(raw)
+            change(draft)
+            return json.dumps(draft)
+    return Tampered()
+
+
+def _say_90_days(draft):
+    draft["answer"] = "The free trial lasts 90 days."  # the quotes stay genuine
+
+
+def _quote_one_word(draft):
+    draft["evidence"][0]["quote"] = "The"
+    draft["answer"] = "The"
+
+
+@pytest.mark.parametrize("change", [_say_90_days, _quote_one_word], ids=lambda f: f.__name__)
+def test_answer_must_consist_of_whole_quoted_sentences(tmp_path, change):
+    """Genuine quotes do not excuse an answer that says something else."""
+    tracer = MemoryTracer()
+    deps = build_deps(tmp_path, provider=_tampering_provider(change), tracer=tracer)
+    result = answer_question(deps, "x5", "How long does the free trial last?")
+    assert "citation_rejected" in tracer.names()
+    assert result["status"] == "refused" and result["answer"] == "" and result["citations"] == []
+
+
+def test_scripted_verifier_itself_rejects_an_answer_that_is_not_its_quotes():
+    from ragdemo.providers.base import ModelRequest
+    chunk = {"chunk_id": "free-trial#1", "doc_id": "free-trial", "title": "Free trial",
+             "heading": "Length and limits", "text": "The free trial lasts 14 days."}
+    draft = {"status": "answered", "answer": "The free trial lasts 90 days.", "tool_calls": [],
+             "evidence": [{"doc_id": "free-trial", "chunk_id": "free-trial#1",
+                           "quote": "The free trial lasts 14 days."}]}
+    request = ModelRequest("verifier", "x6", "x6:verifier", "How long does the free trial last?",
+                           chunks=(chunk,), draft=draft)
+    verdict = json.loads(ScriptedProvider().complete(request))
+    assert verdict["supported"] is False
+    draft["answer"] = "The free trial lasts 14 days."
+    assert json.loads(ScriptedProvider().complete(request))["supported"] is True
+
+
+def test_verifier_is_shown_only_the_cited_chunks(tmp_path):
+    seen = []
+
+    class Spy(ScriptedProvider):
+        def complete(self, request):
+            seen.append(request)
+            return super().complete(request)
+
+    answer_question(build_deps(tmp_path, provider=Spy()), "x7", "How long does the free trial last?")
+    verifier = [r for r in seen if r.role == "verifier"][0]
+    assert [c["chunk_id"] for c in verifier.chunks] == ["free-trial#1"]

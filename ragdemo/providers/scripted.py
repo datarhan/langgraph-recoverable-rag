@@ -9,7 +9,7 @@ import re
 from dataclasses import replace
 
 from ragdemo.providers.base import ModelRequest
-from ragdemo.text import content_terms, content_words, sentences, tokens
+from ragdemo.text import content_terms, content_words, made_of, sentences, tokens
 
 SUPPORT_THRESHOLD = 0.6  # share of question terms the cited chunks must contain
 
@@ -61,6 +61,8 @@ class ScriptedProvider:
         }
 
     def _verifier(self, request: ModelRequest) -> dict:
+        if not made_of(request.draft["answer"], [e["quote"] for e in request.draft["evidence"]]):
+            return {"supported": False, "reason": "answer says more than its quotes"}
         terms = content_terms(request.question)
         cited = {e["chunk_id"] for e in request.draft["evidence"]}
         words = set()
