@@ -102,8 +102,9 @@ How to read them:
 
 Where it comes from, plainly: it was written by a separate AI agent from the
 handbook alone, blind to this code, to the glossary and to the other question
-sets. It was scored once at commit `4e09160` (the second version) and once at
-`81afa43` (the first version) for comparison. No change to the code, the
+sets, apart from the first two rows of the main set, shown for the record
+format. It was first scored at commit `4e09160` (the second version), then at
+`81afa43` (the first version) for comparison and in ablations. No change to the code, the
 glossary or the other sets was made afterwards. From the moment it is
 published here it is no longer unseen, so any later improvement measured on
 it would be suspect. Its author flagged four labels as arguable before
