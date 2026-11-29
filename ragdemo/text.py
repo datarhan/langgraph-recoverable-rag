@@ -49,15 +49,24 @@ def content_terms(text: str) -> list[str]:
     return [stem(w) for w in content_words(text)]
 
 
-def made_of(answer: str, quotes: list[str]) -> bool:
-    """True if `answer` is nothing but `quotes`, joined by spaces, in any order."""
-    rest = answer.strip()
+def unused_quotes(answer: str, quotes: list[str]) -> list[str] | None:
+    """None if `answer` holds anything besides `quotes` joined by spaces (or is empty);
+    otherwise the quotes the answer does not use."""
+    rest, used = answer.strip(), set()
+    if not rest:
+        return None
     while rest:
-        used = next((q for q in quotes if q and rest.startswith(q)), None)
-        if used is None:
-            return False
-        rest = rest[len(used):].lstrip()
-    return bool(answer.strip())
+        match = next((q for q in quotes if q and rest.startswith(q)), None)
+        if match is None:
+            return None
+        used.add(match)
+        rest = rest[len(match):].lstrip()
+    return [q for q in quotes if q not in used]
+
+
+def made_of(answer: str, quotes: list[str]) -> bool:
+    """True if `answer` is exactly `quotes`, each used, in any order, and nothing else."""
+    return unused_quotes(answer, quotes) == []
 
 
 def sentences(text: str) -> list[str]:

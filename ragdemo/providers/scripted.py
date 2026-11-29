@@ -62,7 +62,7 @@ class ScriptedProvider:
 
     def _verifier(self, request: ModelRequest) -> dict:
         if not made_of(request.draft["answer"], [e["quote"] for e in request.draft["evidence"]]):
-            return {"supported": False, "reason": "answer says more than its quotes"}
+            return {"supported": False, "reason": "answer and quotes do not match one to one"}
         terms = content_terms(request.question)
         cited = {e["chunk_id"] for e in request.draft["evidence"]}
         words = set()

@@ -87,6 +87,14 @@ class ModelCaller:
 
 def _short(error: Exception) -> str:
     if isinstance(error, ValidationError):
+        # Name only fields the schemas define. A key the model made up is not echoed:
+        # this text goes into the trace and into the repair prompt.
         first = error.errors()[0]
-        return f"{'.'.join(str(p) for p in first['loc']) or 'reply'}: {first['msg']}"
+        path = [str(p) if isinstance(p, int) or p in _KNOWN_FIELDS else "(unexpected field)"
+                for p in first["loc"]]
+        return f"{'.'.join(path) or 'reply'}: {first['msg']}"
     return f"not JSON: {error.msg}"
+
+
+_KNOWN_FIELDS = frozenset({"tool_call", "tool", "args", "query", "k", "to", "body", "status", "answer",
+                           "evidence", "doc_id", "chunk_id", "quote", "tool_calls", "supported", "reason"})

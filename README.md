@@ -86,7 +86,7 @@ Four model-backed nodes and one node that never calls a model:
 | `planner` | Turns the question into one `search_corpus` tool call | yes |
 | `retriever` | Checks that tool call against its schema and the allow-list, then runs the search | no |
 | `answerer` | Writes a draft answer with quotes from the retrieved chunks; any tool call it asks for goes through the allow-list | yes |
-| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk and that the answer consists of those quotes and nothing else, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
+| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk and that the answer consists of exactly those quotes, each one used, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
 | `outbox` | Batch runs only: pauses for approval if asked, then appends the answer to `outbox.jsonl` under an idempotency key | no |
 
 `ask` and `eval` stop after `verifier`. Only `run` and `faults` go on to `outbox`.
@@ -319,7 +319,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
 | `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation. |
 | `repair` | `qid`, `step`, `provider`, `attempt` | The model was asked to fix its output (attempt 1 or 2). |
-| `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, or answer text that is not one of the quotes. |
+| `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, answer text that is not one of the quotes, or a quote the answer does not use. |
 | `approval_required` | `qid`, `step`, `key` | The outbox write is waiting for approval. |
 | `approval_granted` | `qid`, `step`, `key` | The paused write was approved. |
 | `write` | `qid`, `step`, `key` | A row was appended to the outbox. |

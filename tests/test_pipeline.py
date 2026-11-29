@@ -146,3 +146,26 @@ def test_verifier_is_shown_only_the_cited_chunks(tmp_path):
     answer_question(build_deps(tmp_path, provider=Spy()), "x7", "How long does the free trial last?")
     verifier = [r for r in seen if r.role == "verifier"][0]
     assert [c["chunk_id"] for c in verifier.chunks] == ["free-trial#1"]
+
+
+def _add_unused_quote(draft):
+    # A real sentence of a retrieved chunk, quoted but not used in the answer.
+    draft["evidence"].append({"doc_id": "free-trial", "chunk_id": "free-trial#1",
+                              "quote": "No credit card is needed to start it."})
+
+
+def test_quote_the_answer_does_not_use_is_rejected(tmp_path):
+    """Otherwise an unused quote would still become a citation."""
+    tracer = MemoryTracer()
+    deps = build_deps(tmp_path, provider=_tampering_provider(_add_unused_quote), tracer=tracer)
+    result = answer_question(deps, "x8", "How long does the free trial last?")
+    assert "citation_rejected" in tracer.names()
+    assert result["status"] == "refused" and result["citations"] == []
+
+
+def test_made_of_reports_unused_quotes():
+    from ragdemo.text import unused_quotes
+    assert unused_quotes("A one. B two.", ["A one.", "B two."]) == []
+    assert unused_quotes("A one.", ["A one.", "B two."]) == ["B two."]
+    assert unused_quotes("A one. Extra.", ["A one."]) is None  # not made of quotes at all
+    assert unused_quotes("", ["A one."]) is None

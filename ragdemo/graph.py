@@ -10,7 +10,7 @@ from ragdemo.modelcall import ModelCaller
 from ragdemo.outbox import Outbox, idempotency_key
 from ragdemo.providers.base import ModelRequest
 from ragdemo.schemas import AnswerOut, PlanOut, ToolCall, VerdictOut
-from ragdemo.text import made_of, sentences
+from ragdemo.text import sentences, unused_quotes
 from ragdemo.tools import ToolBlocked, ToolBox
 
 NODES = ("planner", "retriever", "answerer", "verifier", "outbox")
@@ -148,8 +148,9 @@ def _origin(call: ToolCall, retrieved: list[dict]) -> str:
 
 def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
     """Checked in code, not by a model. Every quote must be a whole sentence of a retrieved
-    chunk, and the answer must consist of those quotes and nothing else. This makes the
-    pipeline extractive on purpose: an answer cannot say more than what it cites."""
+    chunk, the answer must consist of those quotes and nothing else, and every quote must be
+    used. This makes the pipeline extractive on purpose: an answer cannot say more than it
+    cites, and it cannot cite what it does not say."""
     by_id = {chunk["chunk_id"]: chunk for chunk in retrieved}
     for evidence in draft.evidence:
         chunk = by_id.get(evidence.chunk_id)
@@ -159,6 +160,9 @@ def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
             return f"{evidence.chunk_id} is not part of {evidence.doc_id}"
         if evidence.quote not in sentences(chunk["text"]):
             return f"quote is not a whole sentence of {evidence.chunk_id}"
-    if not made_of(draft.answer, [e.quote for e in draft.evidence]):
+    unused = unused_quotes(draft.answer, [e.quote for e in draft.evidence])
+    if unused is None:
         return "answer contains text that is not one of its quotes"
+    if unused:
+        return "evidence lists a quote the answer does not use"
     return None
