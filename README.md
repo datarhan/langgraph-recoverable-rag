@@ -69,7 +69,7 @@ What that table does not show on its face:
 `data/held_out.jsonl`: 40 questions (28 answerable, 12 unanswerable) written by
 a separate AI agent from the handbook alone, without seeing this code, the
 glossary or the other question sets (apart from the first two rows of the main
-set, shown for the record format). It was first scored at commit `4e09160`,
+set, shown for the record format). It was first scored at commit `f82310a`,
 and nothing under `ragdemo/` or in the glossary has been changed since. Later
 runs (an earlier commit, ablations) were for analysis only and changed nothing.
 Now that it is published here it is no longer unseen.

@@ -103,14 +103,14 @@ How to read them:
 Where it comes from, plainly: it was written by a separate AI agent from the
 handbook alone, blind to this code, to the glossary and to the other question
 sets, apart from the first two rows of the main set, shown for the record
-format. It was first scored at commit `4e09160` (the second version), then at
-`81afa43` (the first version) for comparison and in ablations. No change to the code, the
+format. It was first scored at commit `f82310a` (the second version), then at
+`f051181` (the first version) for comparison and in ablations. No change to the code, the
 glossary or the other sets was made afterwards. From the moment it is
 published here it is no longer unseen, so any later improvement measured on
 it would be suspect. Its author flagged four labels as arguable before
 scoring: `h06`, `h13`, `h29`, `h32`. They were scored as labelled.
 
-| Measure (28 answerable, 12 unanswerable) | First version `81afa43` | Second version `4e09160` |
+| Measure (28 answerable, 12 unanswerable) | First version `f051181` | Second version `f82310a` |
 | --- | --- | --- |
 | hit@5 | 21 of 28 | 24 of 28 |
 | Citation correctness | 5 of 28 | 6 of 28 |
