@@ -90,11 +90,6 @@ def content_words(text: str) -> list[str]:
     return kept
 
 
-def content_terms(text: str) -> list[str]:
-    """Stemmed content words of `text`."""
-    return [stem(w) for w in content_words(text)]
-
-
 def unused_quotes(answer: str, quotes: list[str]) -> list[str] | None:
     """None if `answer` holds anything besides `quotes` joined by spaces (or is empty);
     otherwise the quotes the answer does not use."""
