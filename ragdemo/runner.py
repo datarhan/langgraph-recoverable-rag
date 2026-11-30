@@ -42,8 +42,8 @@ def _run_locked(folder: Path, questions, resume, approve, require_approval, cras
     manifest = _load_or_create_manifest(folder, questions, resume, provider_name, require_approval)
     run_id = manifest["run_id"]
 
+    tracer = FileTracer(folder / "trace.jsonl")  # cuts off a torn last line before anything reads it
     done_steps = {e["step"] for e in read_trace(folder / "trace.jsonl") if e["event"] == "step_done"}
-    tracer = FileTracer(folder / "trace.jsonl")
     provider = make_provider(manifest["provider"])
     if wrap_provider:
         provider = wrap_provider(provider)

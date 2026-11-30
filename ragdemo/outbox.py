@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+from ragdemo.jsonl import cut_off, load_jsonl
+
 CRASH_EXIT_CODE = 70
 
 
@@ -19,14 +21,11 @@ class Outbox:
         self.keys = self._load_keys()
 
     def _load_keys(self) -> set[str]:
-        """Read the keys already on disk. A last line cut off mid-write is removed."""
-        if not self.path.exists():
-            return set()
-        lines = self.path.read_text(encoding="utf-8").splitlines(keepends=True)
-        if lines and not _is_complete(lines[-1]):
-            lines.pop()
-            self.path.write_text("".join(lines), encoding="utf-8")
-        return {json.loads(line)["key"] for line in lines}
+        """Read the keys already on disk. A last line cut off mid-write is removed (the
+        write it belonged to is replayed); a damaged line elsewhere raises DamagedRun."""
+        rows, torn_bytes = load_jsonl(self.path, required="key")
+        cut_off(self.path, torn_bytes)
+        return {row["key"] for row in rows}
 
     def append(self, key: str, row: dict, qid: str, step: str) -> bool:
         """Append `row` unless `key` is already there. Returns False for a duplicate."""
@@ -44,12 +43,3 @@ class Outbox:
             self.tracer.emit("crash_injected", qid=qid, step=step, after_writes=self.appended)
             os._exit(CRASH_EXIT_CODE)
         return True
-
-
-def _is_complete(line: str) -> bool:
-    if not line.endswith("\n"):
-        return False
-    try:
-        return "key" in json.loads(line)
-    except json.JSONDecodeError:
-        return False
