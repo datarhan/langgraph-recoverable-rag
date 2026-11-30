@@ -195,11 +195,11 @@ Output:
   "id": "q05",
   "question": "Within how many days can an annual plan be refunded?",
   "status": "answered",
-  "answer": "Annual plans can be refunded in full within 30 days of the charge.",
+  "answer": "After 30 days an annual plan is not refunded, but you can cancel renewal at any time.",
   "citations": ["refunds"],
   "evidence": [
     {"doc_id": "refunds", "chunk_id": "refunds#1",
-     "quote": "Annual plans can be refunded in full within 30 days of the charge."}
+     "quote": "After 30 days an annual plan is not refunded, but you can cancel renewal at any time."}
   ],
   "retrieved": ["refunds#1", "billing-cycle#1", "refunds#2", "refunds#0", "refunds#3"],
   "neighbours": ["billing-cycle#0", "billing-cycle#2", "billing-cycle#3"],
@@ -211,6 +211,10 @@ Output:
   "cost_usd": 0.0051
 }
 ```
+
+This answer is indirect: the page's first sentence ("can be refunded in full within
+30 days") answers better. The keyword score counts it as correct, because it
+contains "30 days".
 
 | Field | Meaning |
 | --- | --- |
