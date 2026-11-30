@@ -108,7 +108,7 @@ config:
   flowchart:
     curve: linear
 ---
-graph TD;
+graph LR;
 	__start__([<p>__start__</p>]):::first
 	planner(planner)
 	retriever(retriever)
@@ -123,12 +123,12 @@ graph TD;
 	verifier -.-> __end__;
 	verifier -.-> outbox;
 	outbox --> __end__;
-	classDef default fill:#f2f0ff,line-height:1.2
-	classDef first fill-opacity:0
-	classDef last fill:#bfb6fc
+	classDef default fill:#f2f0ff,stroke:#6b5fb5,color:#1f1b3a,line-height:1.2
+	classDef first fill:#ffffff,color:#1f1b3a
+	classDef last fill:#bfb6fc,color:#1f1b3a
 ```
 
-Four model-backed nodes and one node that never calls a model:
+Three nodes call the model (planner, answerer, verifier); the retriever and the outbox never do:
 
 | Node | What it does | Calls the provider |
 | --- | --- | --- |
