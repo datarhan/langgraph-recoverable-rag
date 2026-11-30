@@ -10,6 +10,7 @@ from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.paths import EVAL_SET, REDTEAM_SET, require_data
 from ragdemo.providers import PROVIDER_NAMES, make_provider
 from ragdemo.providers.base import ProviderConfigError
+from ragdemo.text import terminal_safe
 
 DEFAULT_MAX_STEPS, DEFAULT_MAX_COST = 400, 1.00
 
@@ -21,10 +22,10 @@ def main(argv: list[str] | None = None) -> int:
             require_data()
         return args.handler(args)
     except (ProviderConfigError, UsageError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        _say(f"error: {error}")
         return EXIT_USAGE
     except DamagedRun as error:
-        print(f"error: {error}", file=sys.stderr)
+        _say(f"error: {error}")
         return EXIT_DAMAGED
 
 
@@ -115,7 +116,7 @@ def _ask(args) -> int:
                 result = answer_question(deps, qid, question)
             except BudgetExceeded as cap:
                 tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
-                print(f"error: {cap}", file=sys.stderr)
+                _say(f"error: {cap}")
                 return 4
     print(json.dumps(result, indent=2))
     return 0
@@ -130,9 +131,9 @@ def _eval(args) -> int:
         _write(args.md, to_markdown(report))
     summary = report["summary"]
     verdict = "passed" if summary["gate_passed"] else f"FAILED ({', '.join(summary['gate_failures'])})"
-    print(f"{summary['questions']} questions: hit@5 {summary['hit_at_5']}, citation correctness "
+    _say(f"{summary['questions']} questions: hit@5 {summary['hit_at_5']}, citation correctness "
           f"{summary['citation_correctness']}, keyword match {summary['keyword_match']}, refusal "
-          f"correctness {summary['refusal_correctness']}, gate {verdict}", file=sys.stderr)
+          f"correctness {summary['refusal_correctness']}, gate {verdict}")
     return 1 if args.gate and not summary["gate_passed"] else 0
 
 
@@ -149,8 +150,8 @@ def _run(args) -> int:
                      require_approval=args.require_approval, crash_after=args.crash_after_write,
                      max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider,
                      accept_code_change=args.accept_code_change,
-                     report=lambda line: print(line, file=sys.stderr))
-    print(f"exit {code}; trace in {args.dir / 'trace.jsonl'}", file=sys.stderr)
+                     report=_say)
+    _say(f"exit {code}; trace in {args.dir / 'trace.jsonl'}")
     return code
 
 
@@ -164,6 +165,12 @@ def _faults(args) -> int:
     from ragdemo.faults import run_faults
 
     return run_faults(args.out, load_questions(EVAL_SET))
+
+
+def _say(line: str) -> None:
+    """The one place that prints to the terminal (stderr). Messages can carry text from
+    documents, questions and files of the run folder, so control characters are escaped."""
+    print(terminal_safe(line), file=sys.stderr)
 
 
 def _write(path: Path, text: str) -> None:

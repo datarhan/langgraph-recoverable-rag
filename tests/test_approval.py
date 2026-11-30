@@ -4,7 +4,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from conftest import read_jsonl
-from ragdemo.graph import build_graph
+from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.pipeline import build_deps
 from ragdemo.providers.scripted import ScriptedProvider
 from ragdemo.trace import MemoryTracer
@@ -59,8 +59,10 @@ def test_reject_by_id_never_writes_that_row_and_the_decision_is_final(paused, cl
     assert (done["completed"], done["rejected"], done["failed"]) == (29, 1, 0)
 
     late = cli("run", "--dir", paused, "--resume", "--approve", "q02")
-    assert late.returncode == 0 and "q02 is not waiting for approval" in late.stderr
+    assert late.returncode == 2 and "q02 was rejected earlier" in late.stderr
     assert "q02" not in outbox_ids(paused)
+    again = cli("run", "--dir", paused, "--resume", "--reject", "q02")
+    assert again.returncode == 0 and "q02 is not waiting for approval" in again.stderr
 
 
 def test_approve_some_and_reject_some_in_one_command(paused, cli):
@@ -96,34 +98,55 @@ def test_reject_without_resume_is_a_usage_error(cli, tmp_path):
     assert cli("run", "--dir", tmp_path, "--reject").returncode == 2
 
 
-@pytest.mark.parametrize("value", ["yes", "APPROVED", True, 1, {"decision": "approved"}, ["approved"], "rejected"],
-                         ids=repr)
-def test_only_the_exact_approval_value_lets_the_write_through(tmp_path, value):
-    """The resume value is whatever the caller of the graph passes. Anything but the approval
-    must leave the outbox empty: the gate fails closed."""
+def paused_graph(tmp_path):
     tracer = MemoryTracer()
     deps = build_deps(tmp_path, ScriptedProvider(), tracer=tracer, require_approval=True)
     graph = build_graph(deps, InMemorySaver())
     thread = {"configurable": {"thread_id": "t"}}
     graph.invoke({"qid": "q", "question": "How long does the free trial last?", "deliver": True}, thread)
     payload = graph.get_state(thread).interrupts[0].value
+    return graph, thread, deps, tracer, payload
+
+
+def test_pause_payload_is_what_would_be_written(tmp_path):
+    payload = paused_graph(tmp_path)[-1]
     assert payload["question"] == "How long does the free trial last?" and "14 days" in payload["answer"]
     assert payload["citations"] == ["free-trial"] and payload["status"] == "answered"
 
-    graph.invoke(Command(resume=value), thread)
 
+@pytest.mark.parametrize("value", ["approved", "yes", "APPROVED", True, 1, {"decision": "approved"}, "rejected"],
+                         ids=repr)
+def test_resume_value_alone_never_writes(tmp_path, value):
+    """Whatever the caller of the graph passes to Command(resume=...), no decision was
+    recorded, so nothing is written and the write is still undecided: the gate fails closed."""
+    graph, thread, deps, tracer, payload = paused_graph(tmp_path)
+    with pytest.raises(ApprovalMissing):
+        graph.invoke(Command(resume=value), thread)
     assert not (tmp_path / "outbox.jsonl").exists()
-    assert "write" not in tracer.names() and "approval_granted" not in tracer.names()
-    assert tracer.rows[-2]["event"] == "approval_rejected"
-    assert tracer.rows[-2]["reason"] == ("rejected" if value == "rejected" else "invalid_resume_value")
-    assert graph.get_state(thread).values["written"] is False
+    assert not {"write", "approval_granted", "approval_rejected"} & set(tracer.names())
+    assert graph.get_state(thread).next == ("outbox",)
 
 
-def test_the_exact_approval_value_writes(tmp_path):
-    tracer = MemoryTracer()
-    deps = build_deps(tmp_path, ScriptedProvider(), tracer=tracer, require_approval=True)
-    graph = build_graph(deps, InMemorySaver())
-    thread = {"configurable": {"thread_id": "t"}}
-    graph.invoke({"qid": "q", "question": "How long does the free trial last?", "deliver": True}, thread)
+@pytest.mark.parametrize("value", ["yes", "rejected", True, ["approved"]], ids=repr)
+def test_recorded_approval_still_needs_the_matching_resume_value(tmp_path, value):
+    graph, thread, deps, tracer, payload = paused_graph(tmp_path)
+    deps.decisions.record(payload["key"], "q", "approved")
+    with pytest.raises(ApprovalMissing):
+        graph.invoke(Command(resume=value), thread)
+    assert not (tmp_path / "outbox.jsonl").exists() and "write" not in tracer.names()
+
+
+def test_recorded_approval_with_the_matching_resume_value_writes(tmp_path):
+    graph, thread, deps, tracer, payload = paused_graph(tmp_path)
+    deps.decisions.record(payload["key"], "q", "approved")
     graph.invoke(Command(resume="approved"), thread)
     assert len(read_jsonl(tmp_path / "outbox.jsonl")) == 1 and "approval_granted" in tracer.names()
+
+
+def test_recorded_rejection_ends_the_thread_without_a_write(tmp_path):
+    graph, thread, deps, tracer, payload = paused_graph(tmp_path)
+    deps.decisions.record(payload["key"], "q", "rejected")
+    graph.invoke(Command(resume="rejected"), thread)
+    assert not (tmp_path / "outbox.jsonl").exists()
+    assert tracer.rows[-2]["event"] == "approval_rejected"
+    assert graph.get_state(thread).values["written"] is False

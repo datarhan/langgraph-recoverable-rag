@@ -6,6 +6,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from ragdemo.budget import Budget
+from ragdemo.decisions import APPROVED, REJECTED, Decisions
 from ragdemo.glossary import Glossary
 from ragdemo.modelcall import ModelCaller
 from ragdemo.outbox import Outbox, idempotency_key
@@ -15,7 +16,11 @@ from ragdemo.text import entities, sentences, stem, unused_quotes
 from ragdemo.tools import ToolBlocked, ToolBox
 
 NODES = ("planner", "retriever", "answerer", "verifier", "outbox")
-APPROVED, REJECTED = "approved", "rejected"  # the two resume values the outbox node understands
+
+
+class ApprovalMissing(Exception):
+    """The outbox node was resumed without a recorded decision. Nothing was written and
+    the thread stays where it was."""
 
 
 class State(TypedDict, total=False):
@@ -43,6 +48,7 @@ class Deps:
     tracer: object
     budget: Budget
     glossary: Glossary
+    decisions: Decisions
     run_id: str = "adhoc"
     require_approval: bool = False  # the run's stored setting, not the model's or the state's
     done_steps: set[str] = field(default_factory=set)  # step ids already traced as done
@@ -105,24 +111,31 @@ def build_graph(deps: Deps | None, checkpointer=None):
     def outbox(state: State, step: str) -> dict:
         qid, result = state["qid"], state["result"]
         key = idempotency_key(deps.run_id, qid, "answer")
+        if key in deps.outbox.keys:
+            # Already delivered (the process died between the append and the checkpoint).
+            # There is nothing left to approve or reject, and no second row is written.
+            deps.tracer.emit("write_skipped", qid=qid, step=step, key=key)
+            return {"written": True}
         if deps.require_approval:
             # Pauses the graph here and hands the reviewer exactly what would be written. On
             # resume the node starts again from the top and interrupt() returns the value
-            # passed to Command(resume=...). Only APPROVED lets the write through; REJECTED
-            # and anything unexpected end the thread with nothing written (fail closed).
-            decision = interrupt({"qid": qid, "key": key, "question": state["question"],
-                                  "status": result["status"], "answer": result["answer"],
-                                  "citations": result["citations"]})
-            if not (isinstance(decision, str) and decision == APPROVED):
-                known = isinstance(decision, str) and decision == REJECTED
-                deps.tracer.emit("approval_rejected", qid=qid, step=step, key=key,
-                                 reason="rejected" if known else "invalid_resume_value")
+            # passed to Command(resume=...). LangGraph replays that value on every later run
+            # of this node, so it is not trusted on its own: the decision that counts is the
+            # one recorded in decisions.jsonl, and the resume value has to agree with it.
+            resumed_with = interrupt({"qid": qid, "key": key, "question": state["question"],
+                                      "status": result["status"], "answer": result["answer"],
+                                      "citations": result["citations"]})
+            decision = deps.decisions.get(key)
+            if decision is None or not isinstance(resumed_with, str) or resumed_with != decision:
+                raise ApprovalMissing(f"{qid}: resumed without a recorded decision that matches")
+            if decision == REJECTED:
+                deps.tracer.emit("approval_rejected", qid=qid, step=step, key=key, reason="rejected")
                 return {"written": False}
             deps.tracer.emit("approval_granted", qid=qid, step=step, key=key)
         row = {"id": qid, "status": result["status"], "answer": result["answer"],
                "citations": result["citations"]}
-        wrote = deps.outbox.append(key, row, qid, step)
-        deps.tracer.emit("write" if wrote else "write_skipped", qid=qid, step=step, key=key)
+        deps.outbox.append(key, row, qid, step)
+        deps.tracer.emit("write", qid=qid, step=step, key=key)
         return {"written": True}
 
     builder = StateGraph(State)

@@ -47,3 +47,11 @@ def test_untampered_checkpoints_load_under_the_strict_serializer(cli, tmp_path):
     assert cli("run", "--dir", tmp_path, "--require-approval").returncode == 3  # stores Interrupt objects
     assert cli("run", "--dir", tmp_path, "--resume", "--approve").returncode == 0
     assert "checkpoint_rejected" not in [r["event"] for r in read_jsonl(tmp_path / "trace.jsonl")]
+
+
+def test_type_name_from_a_tampered_checkpoint_reaches_the_terminal_escaped(cli, tmp_path):
+    assert cli("run", "--dir", tmp_path, "--max-steps", "10").returncode == 4
+    plant_constructor_call(tmp_path / "checkpoints.sqlite", "os\x1b[2J", "mk‮dir", ["x"])
+    proc = cli("run", "--dir", tmp_path, "--resume")
+    assert proc.returncode == 5 and "os\\x1b[2J.mk\\u202edir" in proc.stderr
+    assert "\x1b" not in proc.stderr and "‮" not in proc.stderr

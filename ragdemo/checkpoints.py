@@ -18,6 +18,7 @@ What this does not cover: someone with write access to the run folder can still
 edit plain values in a checkpoint, the trace or the outbox. This closes code
 execution, not data tampering; that needs file permissions or signed records.
 """
+import logging
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,6 +28,11 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from ragdemo.errors import DamagedRun
+
+# The library logs the blocked type's name as it stands in the file. That name is untrusted
+# and would reach the terminal raw; this program reports it itself, escaped, so the
+# library's warning is turned off.
+logging.getLogger("langgraph.checkpoint.serde.jsonplus").setLevel(logging.ERROR)
 
 ALLOWED_MSGPACK_MODULES = None  # None = LangGraph's built-in safe list only, no additions
 

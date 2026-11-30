@@ -8,9 +8,11 @@ from ragdemo import manifest
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.checkpoints import open_checkpoints
 from ragdemo.errors import UsageError
-from ragdemo.graph import APPROVED, REJECTED, build_graph
+from ragdemo.decisions import APPROVED, REJECTED
+from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.lock import folder_lock
 from ragdemo.modelcall import ModelCallFailed
+from ragdemo.outbox import idempotency_key
 from ragdemo.paths import require_data
 from ragdemo.pipeline import build_deps
 from ragdemo.providers import make_provider
@@ -82,37 +84,67 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
         tracer.emit("run_start", run_id=run_id, provider=provider.name, questions=len(questions))
 
     decide, named = _decisions(approve, reject, questions)
+    keys = {row["id"]: idempotency_key(run_id, row["id"], "answer") for row in questions}
     with open_checkpoints(folder / "checkpoints.sqlite") as checkpoints:
         graph = build_graph(deps, checkpoints.saver)
+
+        def state_of(qid: str):
+            snapshot = graph.get_state({"configurable": {"thread_id": f"{run_id}:{qid}"}})
+            checkpoints.refuse_if_tampered(tracer)
+            return snapshot
+
+        # A decision that contradicts an earlier one for a named id stops the command before
+        # it decides anything. The one exception is handled below: rejecting a row that is
+        # already on disk is reported as too late.
+        for qid in sorted(named):
+            recorded, delivered = deps.decisions.get(keys[qid]), keys[qid] in deps.outbox.keys
+            too_late = decide(qid) == REJECTED and delivered and not _finished(state_of(qid))
+            if recorded and recorded != decide(qid) and not too_late:
+                raise UsageError(f"{qid} was {recorded} earlier{' and has been delivered' if delivered else ''}"
+                                 "; the first decision is final")
+
         completed = rejected = failed = pending = 0
         for row in questions:
-            qid = row["id"]
+            qid, key = row["id"], keys[row["id"]]
             thread = {"configurable": {"thread_id": f"{run_id}:{qid}"}}
-            snapshot = graph.get_state(thread)
-            checkpoints.refuse_if_tampered(tracer)
+            snapshot = state_of(qid)
             if _finished(snapshot):
                 if qid in named:
                     report(f"{qid} is not waiting for approval; its decision was already made")
                 written = snapshot.values.get("written")
                 completed, rejected = completed + bool(written), rejected + (not written)
                 continue
-            decision = decide(qid) if snapshot.interrupts else None
-            if snapshot.interrupts and decision is None:
-                pending += 1  # still waiting; do not run the node again just to pause again
-                report(_waiting_line(snapshot.interrupts[0].value))
-                continue
+            wanted, recorded = decide(qid), deps.decisions.get(key)
+            if key in deps.outbox.keys:
+                if wanted == REJECTED:
+                    tracer.emit("rejection_too_late", qid=qid, key=key)
+                    report(f"{qid} was already delivered before this rejection; the row stays in the outbox")
+            elif recorded:
+                if wanted and wanted != recorded:
+                    report(f"{qid} was {recorded} earlier and that has not been carried out yet; a plain "
+                           "--resume does it. This command's decision does not apply to it")
+                    pending += 1
+                    continue
+            elif snapshot.interrupts:
+                if wanted is None:
+                    pending += 1  # still waiting; do not run the node again just to pause again
+                    report(_waiting_line(snapshot.interrupts[0].value))
+                    continue
+                deps.decisions.record(key, qid, wanted)  # on disk before the node may act on it
+                recorded = wanted
             try:
                 # durability="sync": the checkpoint is on disk before the next node starts.
-                graph.invoke(_next_input(snapshot, row, decision), thread, durability="sync")
+                graph.invoke(_next_input(snapshot, row, recorded), thread, durability="sync")
             except BudgetExceeded as cap:
                 tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
                 return EXIT_BUDGET
-            except ModelCallFailed as error:
+            except (ModelCallFailed, OSError, ApprovalMissing) as error:
+                # OSError: the outbox append failed (disk full, permissions). The decision is
+                # recorded, the row is not written, and --resume tries the same write again.
                 tracer.emit("question_failed", qid=qid, error=str(error))
                 failed += 1
                 continue
-            after = graph.get_state(thread)
-            checkpoints.refuse_if_tampered(tracer)
+            after = state_of(qid)
             if after.interrupts:
                 # Everything the write would contain, so the decision is about the content.
                 tracer.emit("approval_required", step=f"{qid}:outbox", **after.interrupts[0].value)
@@ -167,7 +199,7 @@ def _next_input(snapshot, row: dict, decision: str | None):
     """What to hand LangGraph: a fresh state, a decision for a paused write, or None to
     continue a thread from its last checkpoint."""
     if snapshot.interrupts:
-        return Command(resume=decision)
+        return Command(resume=decision or "no decision")  # the node ignores it unless it is recorded
     if snapshot.values.get("qid"):
         return None
     return {"qid": row["id"], "question": row["question"], "deliver": True}

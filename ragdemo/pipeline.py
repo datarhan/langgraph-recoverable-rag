@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 
 from ragdemo.budget import Budget
+from ragdemo.decisions import Decisions
 from ragdemo.glossary import load_glossary
 from ragdemo.corpus import load_chunks
 from ragdemo.graph import Deps, build_graph
@@ -27,7 +28,8 @@ def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None,
     return Deps(
         call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep),
         tools=ToolBox(Index(workdir / "index.sqlite"), outbox, tracer, enforce_allow_list),
-        outbox=outbox, tracer=tracer, budget=budget, glossary=load_glossary(), run_id=run_id,
+        outbox=outbox, tracer=tracer, budget=budget, glossary=load_glossary(),
+        decisions=Decisions(workdir / "decisions.jsonl"), run_id=run_id,
         require_approval=require_approval,
         done_steps=set(done_steps or ()),
     )

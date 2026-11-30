@@ -1,5 +1,6 @@
 """Tokenising shared by the index and the scripted provider. No model, no downloads."""
 import re
+import unicodedata
 
 # Function words: articles, pronouns, auxiliaries, prepositions, common adverbs, and the words
 # that frame a question ("how long", "how quickly"). The product's own name says nothing either.
@@ -142,3 +143,30 @@ def made_of(answer: str, quotes: list[str]) -> bool:
 
 def sentences(text: str) -> list[str]:
     return [s.strip() for s in _SENTENCE_END.split(text.replace("\n", " ")) if s.strip()]
+
+
+_SHORT_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+# Control characters (ESC, BEL, ...), format characters (direction overrides, zero-width
+# marks), line and paragraph separators, surrogates, private-use and unassigned code points.
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+
+
+def terminal_safe(text: str) -> str:
+    """`text` with every character that could steer a terminal shown as an escape instead.
+
+    Answers, citations and error details come from documents and files, which are not
+    trusted. Printed raw, an ESC sequence could clear the screen or rewrite earlier lines,
+    and a direction override could make an approval prompt read differently from what
+    would be written. Letters of any script are left alone.
+    """
+    out = []
+    for char in text:
+        if char in _SHORT_ESCAPES:
+            out.append(_SHORT_ESCAPES[char])
+        elif unicodedata.category(char) in _UNSAFE_CATEGORIES:
+            code = ord(char)
+            out.append(f"\\x{code:02x}" if code < 0x100 else
+                       f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
+        else:
+            out.append(char)
+    return "".join(out)
