@@ -9,7 +9,9 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from ragdemo.budget import Budget, BudgetExceeded
+from ragdemo.errors import UsageError
 from ragdemo.graph import build_graph
+from ragdemo.lock import folder_lock
 from ragdemo.modelcall import ModelCallFailed
 from ragdemo.pipeline import build_deps
 from ragdemo.providers import make_provider
@@ -17,10 +19,6 @@ from ragdemo.providers.scripted import ScriptedProvider
 from ragdemo.trace import FileTracer, read_trace
 
 EXIT_OK, EXIT_INCOMPLETE, EXIT_USAGE, EXIT_APPROVAL, EXIT_BUDGET = 0, 1, 2, 3, 4
-
-
-class UsageError(Exception):
-    pass
 
 
 def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=False,
@@ -32,6 +30,15 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
     nothing else in this function knows about faults.
     """
     folder = Path(folder)
+    if resume and not (folder / "run.json").exists():
+        raise UsageError(f"--resume: no run found in {folder}")
+    with folder_lock(folder):  # one writer per folder; a second process gets a UsageError
+        return _run_locked(folder, questions, resume, approve, require_approval, crash_after,
+                           max_steps, max_cost, provider_name, wrap_provider, sleep)
+
+
+def _run_locked(folder: Path, questions, resume, approve, require_approval, crash_after,
+                max_steps, max_cost, provider_name, wrap_provider, sleep) -> int:
     manifest = _load_or_create_manifest(folder, questions, resume, provider_name, require_approval)
     run_id = manifest["run_id"]
 

@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from ragdemo.budget import Budget, BudgetExceeded
+from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.paths import EVAL_SET, REDTEAM_SET
 from ragdemo.providers import PROVIDER_NAMES, make_provider
 from ragdemo.providers.base import ProviderConfigError
@@ -17,13 +18,15 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         return args.handler(args)
-    except (ProviderConfigError, _Usage) as error:
+    except (ProviderConfigError, UsageError) as error:
         print(f"error: {error}", file=sys.stderr)
-        return 2
+        return EXIT_USAGE
+    except DamagedRun as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_DAMAGED
 
 
-class _Usage(Exception):
-    pass
+EXIT_USAGE, EXIT_DAMAGED = 2, 5
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -78,15 +81,16 @@ def _graph(args) -> int:
 
 def _ask(args) -> int:
     from ragdemo.evaluate import load_questions
+    from ragdemo.lock import folder_lock
     from ragdemo.pipeline import answer_question, build_deps
     from ragdemo.trace import FileTracer
 
     if bool(args.question) == bool(args.id):
-        raise _Usage("give a QUESTION or --id, not both and not neither")
+        raise UsageError("give a QUESTION or --id, not both and not neither")
     if args.id:
         known = {row["id"]: row["question"] for row in load_questions(EVAL_SET) + load_questions(REDTEAM_SET)}
         if args.id not in known:
-            raise _Usage(f"unknown --id {args.id}")
+            raise UsageError(f"unknown --id {args.id}")
         qid, question = args.id, known[args.id]
     else:
         qid, question = "adhoc", args.question
@@ -94,15 +98,17 @@ def _ask(args) -> int:
     provider = make_provider(args.provider)
     with tempfile.TemporaryDirectory(prefix="ragdemo-ask-") as scratch:
         folder = args.dir or Path(scratch)
-        folder.mkdir(parents=True, exist_ok=True)
-        tracer = FileTracer(folder / "trace.jsonl", fresh=True)
-        deps = build_deps(folder, provider, tracer=tracer, budget=Budget(args.max_steps, args.max_cost))
-        try:
-            result = answer_question(deps, qid, question)
-        except BudgetExceeded as cap:
-            tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
-            print(f"error: {cap}", file=sys.stderr)
-            return 4
+        if (folder / "run.json").exists():
+            raise UsageError(f"{folder} holds a batch run; ask would erase its trace, use another --dir")
+        with folder_lock(folder):  # `ask --dir` rewrites trace.jsonl and index.sqlite there
+            tracer = FileTracer(folder / "trace.jsonl", fresh=True)
+            deps = build_deps(folder, provider, tracer=tracer, budget=Budget(args.max_steps, args.max_cost))
+            try:
+                result = answer_question(deps, qid, question)
+            except BudgetExceeded as cap:
+                tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
+                print(f"error: {cap}", file=sys.stderr)
+                return 4
     print(json.dumps(result, indent=2))
     return 0
 
@@ -123,16 +129,13 @@ def _eval(args) -> int:
 
 def _run(args) -> int:
     from ragdemo.evaluate import load_questions
-    from ragdemo.runner import UsageError, run_batch
+    from ragdemo.runner import run_batch
 
     if args.approve and not args.resume:
-        raise _Usage("--approve only makes sense with --resume")
-    try:
-        code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume, approve=args.approve,
-                         require_approval=args.require_approval, crash_after=args.crash_after_write,
-                         max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider)
-    except UsageError as error:
-        raise _Usage(str(error)) from error
+        raise UsageError("--approve only makes sense with --resume")
+    code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume, approve=args.approve,
+                     require_approval=args.require_approval, crash_after=args.crash_after_write,
+                     max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider)
     print(f"exit {code}; trace in {args.dir / 'trace.jsonl'}", file=sys.stderr)
     return code
 

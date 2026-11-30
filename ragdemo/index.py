@@ -10,6 +10,7 @@ does not depend on PYTHONHASHSEED:
 The score is WORD_WEIGHT * word cosine + TRIGRAM_WEIGHT * trigram cosine. The
 weights were fixed before any eval was run and have not been tuned.
 """
+import os
 import sqlite3
 import zlib
 from pathlib import Path
@@ -72,24 +73,35 @@ def build_index(db_path: Path, chunks: list[Chunk], degrade: str | None = None) 
     word_idf, trigram_idf = _idf(word_counts, broken), _idf(trigram_counts, broken)
     vocabulary = sorted({token for text in texts for token in tokens(text)})
 
+    # Built next to the target and moved into place in one step: a build that fails or is
+    # killed leaves the previous index untouched, and a reader never sees half a file.
     db_path = Path(db_path)
-    db_path.unlink(missing_ok=True)
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("create table meta (dim integer, word_idf blob, trigram_idf blob)")
-        conn.execute("create table vocabulary (token text primary key)")
-        conn.execute("create table chunks (position integer primary key, chunk_id text unique,"
-                     " doc_id text, title text, heading text, text text,"
-                     " word_vector blob, trigram_vector blob)")
-        conn.execute("insert into meta values (?, ?, ?)", (dim, word_idf.tobytes(), trigram_idf.tobytes()))
-        conn.executemany("insert into vocabulary values (?)", [(token,) for token in vocabulary])
-        conn.executemany(
-            "insert into chunks values (?, ?, ?, ?, ?, ?, ?, ?)",
-            [(i, c.chunk_id, c.doc_id, c.title, c.heading, c.text,
-              _weigh(word_counts[i], word_idf).tobytes(),
-              _weigh(trigram_counts[i], trigram_idf).tobytes())
-             for i, c in enumerate(chunks)],
-        )
-    conn.close()
+    building = db_path.with_name(f"{db_path.name}.building-{os.getpid()}")
+    building.unlink(missing_ok=True)
+    try:
+        conn = sqlite3.connect(building)
+        try:
+            with conn:
+                conn.execute("create table meta (dim integer, word_idf blob, trigram_idf blob)")
+                conn.execute("create table vocabulary (token text primary key)")
+                conn.execute("create table chunks (position integer primary key, chunk_id text unique,"
+                             " doc_id text, title text, heading text, text text,"
+                             " word_vector blob, trigram_vector blob)")
+                conn.execute("insert into meta values (?, ?, ?)",
+                             (dim, word_idf.tobytes(), trigram_idf.tobytes()))
+                conn.executemany("insert into vocabulary values (?)", [(token,) for token in vocabulary])
+                conn.executemany(
+                    "insert into chunks values (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [(i, c.chunk_id, c.doc_id, c.title, c.heading, c.text,
+                      _weigh(word_counts[i], word_idf).tobytes(),
+                      _weigh(trigram_counts[i], trigram_idf).tobytes())
+                     for i, c in enumerate(chunks)],
+                )
+        finally:
+            conn.close()
+        os.replace(building, db_path)
+    finally:
+        building.unlink(missing_ok=True)
 
 
 class Index:
