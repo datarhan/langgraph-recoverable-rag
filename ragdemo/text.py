@@ -51,14 +51,44 @@ _CASED_WORD = re.compile(r"[A-Za-z0-9]+")
 PRODUCT_NAME = "Fennick"
 
 
-def entities(question: str) -> list[str]:
-    """Words that look like names: capitalised, and not the first word of a sentence.
-    A cheap stand-in for entity recognition; it misses names typed in lower case."""
+# Where a clause begins and a capital letter therefore says nothing: after the end of a
+# sentence, a colon or semicolon, an opening bracket or quote, a dash set off by spaces, a
+# line break.
+_CLAUSE_BREAK = re.compile(r"[.!?:;(\[\"\u201c\u2018]|\s[-\u2013\u2014]\s|\n")
+# Words that open a message without being about anything.
+GREETINGS = frozenset("hi hello hey dear thanks thank sorry ok okay".split())
+
+
+def entities(question: str, unknown=()) -> list[str]:
+    """Words of `question` that look like names. A cheap stand-in for entity recognition.
+
+    In the middle of a clause a capital letter is the signal: "the Enterprise plan".
+    Function words ("Does", "The") and the product's own name never count.
+
+    At the start of a clause every word is capitalised, so the capital proves nothing there.
+    Such a word counts as a name only if both hold:
+    - the handbook has no word for it (its stem is in `unknown`, the question concepts the
+      index does not know under any glossary wording), and it is not a greeting;
+    - the next word is not a function word. "Enterprise plan: ..." labels something;
+      "Tell me ...", "Explain how ..." open an ordinary sentence.
+
+    Misses, by construction: names typed in lower case, and a clause-initial name followed
+    by a function word ("Enterprise is how much?").
+    """
+    unknown = set(unknown)
     found = []
-    for sentence in sentences(question):
-        for word in _CASED_WORD.findall(sentence)[1:]:
-            if word[0].isupper() and word not in ("I", PRODUCT_NAME) and word not in found:
-                found.append(word)
+    matches = list(_CASED_WORD.finditer(question))
+    for position, match in enumerate(matches):
+        word, lower = match.group(), match.group().lower()
+        if not word[0].isupper() or lower in STOPWORDS or word in found:
+            continue
+        starts_clause = position == 0 or bool(
+            _CLAUSE_BREAK.search(question[matches[position - 1].end():match.start()]))
+        if starts_clause:
+            following = matches[position + 1].group().lower() if position + 1 < len(matches) else None
+            if lower in GREETINGS or stem(lower) not in unknown or following in STOPWORDS:
+                continue
+        found.append(word)
     return found
 
 

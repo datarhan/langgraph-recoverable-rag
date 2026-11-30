@@ -90,7 +90,7 @@ def build_graph(deps: Deps | None, checkpointer=None):
         # From here on only the cited chunks count: less untrusted text, less to be misled by.
         cited_ids = {e.chunk_id for e in draft.evidence}
         cited = tuple(c for c in passages if c["chunk_id"] in cited_ids)
-        if _missing_entities(state["question"], cited, deps.glossary):
+        if _missing_entities(state["question"], cited, deps.glossary, state.get("unknown_terms", [])):
             return {"result": _refusal("entity_not_in_evidence")}
         request = ModelRequest("verifier", state["qid"], step, state["question"], chunks=cited,
                                draft=state["draft"],
@@ -167,14 +167,14 @@ def _origin(call: ToolCall, retrieved: list[dict]) -> str:
     return "retrieved_text" if any(call.tool in c["text"] for c in retrieved) else "model"
 
 
-def _missing_entities(question: str, cited: tuple, glossary: Glossary) -> list[str]:
+def _missing_entities(question: str, cited: tuple, glossary: Glossary, unknown=()) -> list[str]:
     """Names in the question that the cited chunks never mention, under any wording the
     glossary knows. An answer about the Team plan is not an answer about an "Enterprise" plan,
     however many other words match."""
     grams = set()
     for chunk in cited:
         grams |= glossary.grams(f"{chunk['title']} {chunk['heading']} {chunk['text']}")
-    return [name for name in entities(question)
+    return [name for name in entities(question, unknown)
             if not glossary.concept((stem(name.lower()),)).found_in(grams)]
 
 
