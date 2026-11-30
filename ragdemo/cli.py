@@ -67,7 +67,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--dir", type=Path, required=True, help="folder holding the run")
     run.add_argument("--resume", action="store_true")
     run.add_argument("--require-approval", action="store_true")
-    run.add_argument("--approve", action="store_true")
+    run.add_argument("--approve", nargs="*", metavar="ID",
+                     help="with --resume: carry out the waiting writes; all of them, or only these ids")
+    run.add_argument("--reject", nargs="*", metavar="ID",
+                     help="with --resume: drop the waiting writes for good; all of them, or only these ids")
     run.add_argument("--crash-after-write", type=int, metavar="N")
     run.add_argument("--accept-code-change", action="store_true",
                      help="with --resume: continue although ragdemo/*.py changed since the run started")
@@ -136,16 +139,23 @@ def _run(args) -> int:
     from ragdemo.evaluate import load_questions
     from ragdemo.runner import run_batch
 
-    if args.approve and not args.resume:
-        raise UsageError("--approve only makes sense with --resume")
+    if (args.approve is not None or args.reject is not None) and not args.resume:
+        raise UsageError("--approve and --reject only make sense with --resume")
     if args.accept_code_change and not args.resume:
         raise UsageError("--accept-code-change only makes sense with --resume")
-    code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume, approve=args.approve,
+    code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume,
+                     approve=_decision(args.approve), reject=_decision(args.reject),
                      require_approval=args.require_approval, crash_after=args.crash_after_write,
                      max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider,
-                     accept_code_change=args.accept_code_change)
+                     accept_code_change=args.accept_code_change,
+                     report=lambda line: print(line, file=sys.stderr))
     print(f"exit {code}; trace in {args.dir / 'trace.jsonl'}", file=sys.stderr)
     return code
+
+
+def _decision(ids: list[str] | None):
+    """argparse gives None (flag absent), [] (flag alone: every waiting write) or the ids."""
+    return False if ids is None else (ids or True)
 
 
 def _faults(args) -> int:

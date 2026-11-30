@@ -373,4 +373,4 @@
 {"seq": 373, "event": "step_start", "qid": "q30", "step": "q30:outbox"}
 {"seq": 374, "event": "write", "qid": "q30", "step": "q30:outbox", "key": "0e9afe24db6fe266e6ca"}
 {"seq": 375, "event": "step_done", "qid": "q30", "step": "q30:outbox"}
-{"seq": 376, "event": "run_done", "completed": 30, "failed": 0}
+{"seq": 376, "event": "run_done", "completed": 30, "rejected": 0, "failed": 0}

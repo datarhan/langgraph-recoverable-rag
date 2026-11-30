@@ -15,6 +15,7 @@ from ragdemo.text import entities, sentences, stem, unused_quotes
 from ragdemo.tools import ToolBlocked, ToolBox
 
 NODES = ("planner", "retriever", "answerer", "verifier", "outbox")
+APPROVED, REJECTED = "approved", "rejected"  # the two resume values the outbox node understands
 
 
 class State(TypedDict, total=False):
@@ -30,7 +31,7 @@ class State(TypedDict, total=False):
     blocked: list[dict]      # tool calls the guard refused
     writes: list[dict]       # writes carried out at a model's request (should stay empty)
     result: dict             # status, answer, citations, evidence, refusal_reason
-    written: bool
+    written: bool            # False when the write was rejected at the approval pause
 
 
 @dataclass
@@ -105,10 +106,18 @@ def build_graph(deps: Deps | None, checkpointer=None):
         qid, result = state["qid"], state["result"]
         key = idempotency_key(deps.run_id, qid, "answer")
         if deps.require_approval:
-            # Pauses the graph here. On resume the node starts again from the top and
-            # interrupt() returns the value passed to Command(resume=...).
-            if interrupt({"qid": qid, "key": key}) != "approved":
-                raise RuntimeError("outbox resumed without approval")
+            # Pauses the graph here and hands the reviewer exactly what would be written. On
+            # resume the node starts again from the top and interrupt() returns the value
+            # passed to Command(resume=...). Only APPROVED lets the write through; REJECTED
+            # and anything unexpected end the thread with nothing written (fail closed).
+            decision = interrupt({"qid": qid, "key": key, "question": state["question"],
+                                  "status": result["status"], "answer": result["answer"],
+                                  "citations": result["citations"]})
+            if not (isinstance(decision, str) and decision == APPROVED):
+                known = isinstance(decision, str) and decision == REJECTED
+                deps.tracer.emit("approval_rejected", qid=qid, step=step, key=key,
+                                 reason="rejected" if known else "invalid_resume_value")
+                return {"written": False}
             deps.tracer.emit("approval_granted", qid=qid, step=step, key=key)
         row = {"id": qid, "status": result["status"], "answer": result["answer"],
                "citations": result["citations"]}

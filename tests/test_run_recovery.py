@@ -154,7 +154,8 @@ def test_question_fails_when_both_providers_are_down_and_resume_retries_it(tmp_p
     assert code == 1
     trace = read_jsonl(tmp_path / "trace.jsonl")
     assert [r["qid"] for r in trace if r["event"] == "question_failed"] == ["q02"]
-    assert trace[-1] == {"seq": len(trace), "event": "run_done", "completed": 29, "failed": 1}
+    assert trace[-1] == {"seq": len(trace), "event": "run_done", "completed": 29, "rejected": 0,
+                         "failed": 1}
     assert len(outbox_keys(tmp_path)) == 29
 
     monkeypatch.undo()  # the providers are back
