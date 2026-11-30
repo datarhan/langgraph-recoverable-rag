@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.errors import DamagedRun, UsageError
-from ragdemo.paths import EVAL_SET, REDTEAM_SET
+from ragdemo.paths import EVAL_SET, REDTEAM_SET, require_data
 from ragdemo.providers import PROVIDER_NAMES, make_provider
 from ragdemo.providers.base import ProviderConfigError
 
@@ -17,6 +17,8 @@ DEFAULT_MAX_STEPS, DEFAULT_MAX_COST = 400, 1.00
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.handler is not _graph:
+            require_data()
         return args.handler(args)
     except (ProviderConfigError, UsageError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -38,8 +40,9 @@ def _parser() -> argparse.ArgumentParser:
         command.set_defaults(handler=handler)
         return command
 
-    def add_provider_and_caps(command: argparse.ArgumentParser, caps: bool = True) -> None:
-        command.add_argument("--provider", choices=PROVIDER_NAMES, default="scripted")
+    def add_provider_and_caps(command: argparse.ArgumentParser, caps: bool = True,
+                              default: str | None = "scripted") -> None:
+        command.add_argument("--provider", choices=PROVIDER_NAMES, default=default)
         if caps:
             command.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
             command.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST, metavar="USD")
@@ -66,7 +69,9 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--require-approval", action="store_true")
     run.add_argument("--approve", action="store_true")
     run.add_argument("--crash-after-write", type=int, metavar="N")
-    add_provider_and_caps(run)
+    run.add_argument("--accept-code-change", action="store_true",
+                     help="with --resume: continue although ragdemo/*.py changed since the run started")
+    add_provider_and_caps(run, default=None)  # None: scripted for a new run, the stored one on --resume
 
     faults = add("faults", _faults, "run the batch with injected faults")
     faults.add_argument("--out", type=Path, required=True, help="where to copy the trace")
@@ -133,9 +138,12 @@ def _run(args) -> int:
 
     if args.approve and not args.resume:
         raise UsageError("--approve only makes sense with --resume")
+    if args.accept_code_change and not args.resume:
+        raise UsageError("--accept-code-change only makes sense with --resume")
     code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume, approve=args.approve,
                      require_approval=args.require_approval, crash_after=args.crash_after_write,
-                     max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider)
+                     max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider,
+                     accept_code_change=args.accept_code_change)
     print(f"exit {code}; trace in {args.dir / 'trace.jsonl'}", file=sys.stderr)
     return code
 

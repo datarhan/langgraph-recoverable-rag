@@ -1,0 +1,66 @@
+"""The SQLite checkpointer, opened so that a checkpoint cannot run code.
+
+LangGraph stores checkpoints as msgpack with extension records that name a Python
+callable to rebuild an object: (module, name, arguments). Its default serializer
+imports and calls whatever is named. Anyone who can write to checkpoints.sqlite
+could then run code in the next `--resume`.
+
+This graph's state is plain JSON (see graph.State), so nothing of ours needs that
+feature. The serializer below is built with `allowed_msgpack_modules=None`: only
+LangGraph's own fixed list of safe types (its Interrupt and Command records, dates,
+UUIDs and the like) is rebuilt, and nothing is added to it. Pickle and the older
+JSON constructor format stay off, which is the library default.
+
+A blocked record is also a sign that the file was tampered with, so the run stops
+(exit 5) rather than carrying on with whatever else the file now says.
+
+What this does not cover: someone with write access to the run folder can still
+edit plain values in a checkpoint, the trace or the outbox. This closes code
+execution, not data tampering; that needs file permissions or signed records.
+"""
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from langgraph.checkpoint.serde.event_hooks import register_serde_event_listener
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from ragdemo.errors import DamagedRun
+
+ALLOWED_MSGPACK_MODULES = None  # None = LangGraph's built-in safe list only, no additions
+
+
+def strict_serializer() -> JsonPlusSerializer:
+    return JsonPlusSerializer(pickle_fallback=False, allowed_json_modules=None,
+                              allowed_msgpack_modules=ALLOWED_MSGPACK_MODULES)
+
+
+class Checkpoints:
+    def __init__(self, path: Path, saver: SqliteSaver, blocked: list[str]):
+        self.path, self.saver, self._blocked = path, saver, blocked
+
+    def refuse_if_tampered(self, tracer) -> None:
+        """Call after anything that reads a checkpoint."""
+        if self._blocked:
+            tracer.emit("checkpoint_rejected", type=self._blocked[0])
+            raise DamagedRun(f"{self.path} asks to rebuild {self._blocked[0]}, a type this program never "
+                             "stores. It was not executed. The file has been altered; the run is "
+                             "stopped and nothing further was written.")
+
+
+@contextmanager
+def open_checkpoints(path: Path):
+    blocked: list[str] = []
+
+    def on_event(event) -> None:
+        if event["kind"] in ("msgpack_blocked", "msgpack_method_blocked"):
+            blocked.append(".".join(str(event[k]) for k in ("module", "name", "method") if k in event))
+
+    unregister = register_serde_event_listener(on_event)
+    connection = sqlite3.connect(path, check_same_thread=False)
+    try:
+        yield Checkpoints(Path(path), SqliteSaver(connection, serde=strict_serializer()), blocked)
+    finally:
+        connection.close()
+        unregister()

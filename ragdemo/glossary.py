@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from ragdemo.paths import DATA_DIR
+from ragdemo.paths import GLOSSARY
 from ragdemo.text import STOPWORDS, stem, tokens, words
 
 Gram = tuple[str, ...]
@@ -69,5 +69,5 @@ class Glossary:
 
 
 @lru_cache(maxsize=None)
-def load_glossary(path: Path = DATA_DIR / "glossary.json") -> Glossary:
+def load_glossary(path: Path = GLOSSARY) -> Glossary:
     return Glossary(json.loads(Path(path).read_text(encoding="utf-8"))["groups"])
