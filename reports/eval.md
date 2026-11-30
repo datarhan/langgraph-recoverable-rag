@@ -13,7 +13,7 @@ The provider is scripted and the data synthetic unless the line above says other
 | Refusal correctness | 1.0 | unanswerable questions |
 | False refusals | 0 | answerable questions |
 
-Gate (hit@5 >= 0.8, citation correctness >= 0.8): **passed**
+Gate (hit@5 >= 0.8, citation correctness >= 0.8, keyword match >= 0.8, refusal correctness >= 0.75): **passed**
 
 ## Per question
 

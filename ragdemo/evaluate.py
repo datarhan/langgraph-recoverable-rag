@@ -6,7 +6,13 @@ from pathlib import Path
 from ragdemo.paths import ROOT
 from ragdemo.pipeline import answer_question, build_deps
 
-GATE = {"hit_at_5": 0.8, "citation_correctness": 0.8}
+# Floors for `eval --gate`. The first two catch a retrieval regression. The last two catch a
+# pipeline that finds the right page and then says the wrong thing: keyword match falls when
+# answers stop containing the expected facts, refusal correctness when questions the handbook
+# cannot answer get answered anyway. 0.75 on the 4 unanswerable questions of the main set
+# allows one miss, like 0.8 allows 5 of 26 elsewhere. A metric with nothing to count (None)
+# fails: an eval set that cannot measure refusals must not pass a gate that promises them.
+GATE = {"hit_at_5": 0.8, "citation_correctness": 0.8, "keyword_match": 0.8, "refusal_correctness": 0.75}
 K = 5
 
 
@@ -54,7 +60,8 @@ def run_eval(provider, eval_set: Path, degrade: str | None = None) -> dict:
         "refusal_correctness": share(unanswerable, "refusal_correct"),
         "false_refusals": sum(s["status"] == "refused" for s in answerable),
     }
-    summary["gate_passed"] = all((summary[metric] or 0) >= floor for metric, floor in GATE.items())
+    summary["gate_failures"] = gate_failures(summary)
+    summary["gate_passed"] = not summary["gate_failures"]
     return {
         "config": {"eval_set": _display_path(eval_set), "provider": provider.name, "k": K,
                    "degrade": degrade, "gate": GATE},
@@ -63,12 +70,22 @@ def run_eval(provider, eval_set: Path, degrade: str | None = None) -> dict:
     }
 
 
+def gate_failures(summary: dict) -> list[str]:
+    """The gated metrics that are below their floor or could not be measured."""
+    return [metric for metric, floor in GATE.items()
+            if summary[metric] is None or summary[metric] < floor]
+
+
 def _display_path(path: Path) -> str:
     """Path relative to the repository when possible, so reports do not depend on the machine."""
     try:
         return Path(path).resolve().relative_to(ROOT).as_posix()
     except ValueError:
         return Path(path).name
+
+
+_LABELS = {"hit_at_5": "hit@5", "citation_correctness": "citation correctness",
+           "keyword_match": "keyword match", "refusal_correctness": "refusal correctness"}
 
 
 def to_markdown(report: dict) -> str:
@@ -91,8 +108,8 @@ def to_markdown(report: dict) -> str:
         f"| Refusal correctness | {s['refusal_correctness']} | unanswerable questions |",
         f"| False refusals | {s['false_refusals']} | answerable questions |",
         "",
-        f"Gate (hit@5 >= {c['gate']['hit_at_5']}, citation correctness >= "
-        f"{c['gate']['citation_correctness']}): **{'passed' if s['gate_passed'] else 'FAILED'}**",
+        "Gate (" + ", ".join(f"{_LABELS[metric]} >= {floor}" for metric, floor in c["gate"].items())
+        + f"): **{'passed' if s['gate_passed'] else 'FAILED: ' + ', '.join(s['gate_failures'])}**",
         "",
         "## Per question",
         "",

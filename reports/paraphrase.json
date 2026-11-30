@@ -6,7 +6,9 @@
     "degrade": null,
     "gate": {
       "hit_at_5": 0.8,
-      "citation_correctness": 0.8
+      "citation_correctness": 0.8,
+      "keyword_match": 0.8,
+      "refusal_correctness": 0.75
     }
   },
   "summary": {
@@ -18,6 +20,11 @@
     "keyword_match": 0.5,
     "refusal_correctness": null,
     "false_refusals": 3,
+    "gate_failures": [
+      "citation_correctness",
+      "keyword_match",
+      "refusal_correctness"
+    ],
     "gate_passed": false
   },
   "questions": [

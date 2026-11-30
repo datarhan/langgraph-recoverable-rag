@@ -129,9 +129,10 @@ def _eval(args) -> int:
     if args.md:
         _write(args.md, to_markdown(report))
     summary = report["summary"]
+    verdict = "passed" if summary["gate_passed"] else f"FAILED ({', '.join(summary['gate_failures'])})"
     print(f"{summary['questions']} questions: hit@5 {summary['hit_at_5']}, citation correctness "
-          f"{summary['citation_correctness']}, gate {'passed' if summary['gate_passed'] else 'FAILED'}",
-          file=sys.stderr)
+          f"{summary['citation_correctness']}, keyword match {summary['keyword_match']}, refusal "
+          f"correctness {summary['refusal_correctness']}, gate {verdict}", file=sys.stderr)
     return 1 if args.gate and not summary["gate_passed"] else 0
 
 
