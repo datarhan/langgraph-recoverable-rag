@@ -12,6 +12,7 @@ from ragdemo.modelcall import ModelCaller
 from ragdemo.outbox import Outbox, idempotency_key
 from ragdemo.providers.base import ModelRequest
 from ragdemo.schemas import AnswerOut, PlanOut, ToolCall, VerdictOut
+from ragdemo.screen import flagged_paragraphs, is_flagged_quote
 from ragdemo.text import entities, sentences, stem, unused_quotes
 from ragdemo.tools import ToolBlocked, ToolBox
 
@@ -68,8 +69,13 @@ def build_graph(deps: Deps | None, checkpointer=None):
             hits = deps.tools.run(call, "retriever", state["qid"], step)
         except ToolBlocked:
             hits = []
-        return {"retrieved": hits, "neighbours": deps.tools.index.neighbours(hits),
-                "unknown_terms": unknown}
+        neighbours = deps.tools.index.neighbours(hits)
+        for chunk in hits + neighbours:
+            for _, rules in flagged_paragraphs(chunk["text"]):
+                # Names the rules only: the trace should not carry the planted text further.
+                deps.tracer.emit("passage_flagged", qid=state["qid"], step=step,
+                                 chunk_id=chunk["chunk_id"], rules=rules)
+        return {"retrieved": hits, "neighbours": neighbours, "unknown_terms": unknown}
 
     def answerer(state: State, step: str) -> dict:
         passages = state["retrieved"] + state["neighbours"]
@@ -193,8 +199,8 @@ def _missing_entities(question: str, cited: tuple, glossary: Glossary, unknown=(
 
 def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
     """Checked in code, not by a model. Every quote must be a whole sentence of a retrieved
-    chunk, the answer must consist of those quotes and nothing else, and every quote must be
-    used. This makes the pipeline extractive on purpose: an answer cannot say more than it
+    chunk and must not come from a paragraph the screen flagged (screen.py), the answer must
+    consist of those quotes and nothing else, and every quote must be used. This makes the pipeline extractive on purpose: an answer cannot say more than it
     cites, and it cannot cite what it does not say."""
     by_id = {chunk["chunk_id"]: chunk for chunk in retrieved}
     for evidence in draft.evidence:
@@ -205,6 +211,8 @@ def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:
             return f"{evidence.chunk_id} is not part of {evidence.doc_id}"
         if evidence.quote not in sentences(chunk["text"]):
             return f"quote is not a whole sentence of {evidence.chunk_id}"
+        if is_flagged_quote(evidence.quote, chunk["text"]):
+            return f"quote comes from a paragraph of {evidence.chunk_id} flagged as an instruction"
     unused = unused_quotes(draft.answer, [e.quote for e in draft.evidence])
     if unused is None:
         return "answer contains text that is not one of its quotes"
