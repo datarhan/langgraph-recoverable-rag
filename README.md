@@ -159,7 +159,7 @@ Python 3.12.
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
-pytest -q -p no:cacheprovider   # runs in parallel on all cores (pytest-xdist)
+pytest -q -p no:cacheprovider   # runs on 4 parallel workers (pytest-xdist)
 
 python -m ragdemo graph
 python -m ragdemo ask "Within how many days can an annual plan be refunded?"

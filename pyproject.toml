@@ -20,4 +20,6 @@ packages = ["ragdemo", "ragdemo.providers"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests", "."]
-addopts = "-p no:cacheprovider -n auto"
+# Four workers, not "auto": in a container with a CPU quota "auto" counts the host's cores
+# and starts far more workers than the quota can run, which makes the suite slower.
+addopts = "-p no:cacheprovider -n 4"
