@@ -109,8 +109,6 @@ evaluator ignores: `difficulty` and `answer_sentence`.
 Per-question results are in [reports/eval.md](reports/eval.md); the case study
 explains each miss.
 
-[Walkthrough video](VIDEO_URL): 2 minutes, silent screen recording made at commit 701f0ba. The eval line now prints two more metrics.
-
 ## The graph
 
 ```mermaid
@@ -525,7 +523,6 @@ ragdemo/            the package (CLI in cli.py, graph in graph.py)
 data/               synthetic corpus, eval sets (main, development, held-out), glossary, red-team case
 reports/            committed eval reports (main, development, held-out) and fault-injection trace
 tests/              pytest suite; writes only under pytest's temp folders
-docs/               script for the walkthrough video
 .github/workflows/  CI: install, pytest, eval gate, crash and resume
 ```
 
