@@ -1,11 +1,12 @@
 # Exact versions for Python 3.12 on Linux (arm64 and amd64). Direct dependencies:
-# langgraph, langgraph-checkpoint-sqlite, numpy, pydantic, pytest. The rest is what they pull in.
+# langgraph, langgraph-checkpoint-sqlite, numpy, pydantic, pytest, pytest-xdist. The rest is what they pull in.
 aiosqlite==0.22.1
 annotated-types==0.8.0
 anyio==4.16.0
 certifi==2026.11.20
 charset-normalizer==3.5.3
 distro==1.9.0
+execnet==2.1.2
 h11==0.16.0
 httpcore==1.0.9
 httpcore2==2.16.2
@@ -32,6 +33,7 @@ pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.0
 pytest==9.2.0
+pytest-xdist==3.8.0
 pyyaml==6.0.4
 requests==2.34.2
 requests-toolbelt==1.0.0

@@ -12,7 +12,7 @@ dependencies = ["langgraph", "langgraph-checkpoint-sqlite", "numpy", "pydantic"]
 
 [project.optional-dependencies]
 claude = ["anthropic"]
-test = ["pytest"]
+test = ["pytest", "pytest-xdist"]
 
 [tool.setuptools]
 packages = ["ragdemo", "ragdemo.providers"]
@@ -20,4 +20,4 @@ packages = ["ragdemo", "ragdemo.providers"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests", "."]
-addopts = "-p no:cacheprovider"
+addopts = "-p no:cacheprovider -n auto"
