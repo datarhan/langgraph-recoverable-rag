@@ -1,5 +1,7 @@
 # Recoverable multi-agent RAG on LangGraph, with offline evals
 
+![ci](https://github.com/datarhan/langgraph-recoverable-rag/actions/workflows/ci.yml/badge.svg)
+
 A small question-answering pipeline over a product handbook, built to show the
 parts of an agent system that usually break in production and how each one is
 guarded: retrieval regressions, malformed model output, provider outages, a
@@ -19,15 +21,21 @@ Everything runs offline with no API key.
 
 | Failure | Guard | Where |
 | --- | --- | --- |
-| Retrieval quality drops after a change | Eval set and `--gate` | `ragdemo/evaluate.py` |
+| Retrieval or answers get worse after a change | Eval set and `--gate` with a floor on each of the four metrics | `ragdemo/evaluate.py` |
 | Question about something the handbook never mentions | Name check in code, unknown-word weighting in the verifier | `ragdemo/graph.py`, `ragdemo/index.py` |
 | Model output is not valid | Pydantic schema, at most 2 repair tries, then fallback | `ragdemo/modelcall.py` |
 | Provider times out or is down | 3 attempts with exponential backoff, then fallback | `ragdemo/modelcall.py` |
 | Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
+| Two processes write into the same run folder | Exclusive lock on `<dir>/.lock` for the whole command; the second process exits 2 | `ragdemo/lock.py` |
+| A crash leaves half a line at the end of the trace, the outbox or the decisions file | The torn last line is cut off at the next start; a bad line anywhere else stops the run with exit 5 | `ragdemo/jsonl.py` |
+| The handbook, the questions, the glossary or the code change between start and `--resume` | Hashes of the inputs in `run.json`, compared on resume | `ragdemo/manifest.py` |
+| An altered checkpoint file names Python code to run on resume | Strict checkpoint loader: only LangGraph's own safe types are rebuilt; a blocked record stops the run with exit 5 | `ragdemo/checkpoints.py` |
 | A write is replayed after a crash | Idempotency key checked before append | `ragdemo/outbox.py` |
 | A document tells the model to call a tool | Per-node allow-list; no model-facing node may write | `ragdemo/tools.py` |
+| A planted instruction is quoted back as the answer | Passage screen: a paragraph worded like an instruction to a model is flagged and cannot be quoted | `ragdemo/screen.py` |
 | A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
 | A write nobody signed off | LangGraph `interrupt()` before the write | `ragdemo/graph.py` |
+| An approval given for one answer lets a different answer through | The decision is stored with a SHA-256 of the content shown; the write needs an approval of exactly that content | `ragdemo/decisions.py` |
 | Answer cites something it did not read, or says more than it cites | Quote and answer check in code: answers are extractive | `ragdemo/graph.py` |
 
 Each row has tests that run the real code path, and the batch behaviour can be
@@ -69,10 +77,15 @@ What that table does not show on its face:
 `data/held_out.jsonl`: 40 questions (28 answerable, 12 unanswerable) written by
 a separate AI agent from the handbook alone, without seeing this code, the
 glossary or the other question sets (apart from the first two rows of the main
-set, shown for the record format). It was first scored at commit `f82310a`,
-and nothing under `ragdemo/` or in the glossary has been changed since. Later
-runs (an earlier commit, ablations) were for analysis only and changed nothing.
-Now that it is published here it is no longer unseen.
+set, shown for the record format). It was first scored at commit `f82310a`.
+The glossary has not changed since. The code under `ragdemo/` has: two later
+commits changed how a question is answered, the name check (`3e62957`) and the
+passage screen (`fd32b73`), and others changed the batch runner and the gate.
+The set had been published by then, so those commits were not blind to it.
+A re-run on the current code gives the same result for every question; the
+report it writes is byte for byte the committed one. Other runs (an earlier
+commit, ablations) were for analysis only and changed nothing. Now that the
+set is published here it is no longer unseen.
 
 ```sh
 python -m ragdemo eval --set data/held_out.jsonl --out /tmp/held_out.json   # exits 0; the gate reads FAILED
@@ -96,9 +109,7 @@ evaluator ignores: `difficulty` and `answer_sentence`.
 Per-question results are in [reports/eval.md](reports/eval.md); the case study
 explains each miss.
 
-Walkthrough video (2 minutes): **not recorded yet.** The repository owner adds
-the link on this line after recording it from
-[docs/WALKTHROUGH_SCRIPT.md](docs/WALKTHROUGH_SCRIPT.md).
+[Walkthrough video](VIDEO_URL): 2 minutes, silent screen recording made at commit 701f0ba. The eval line now prints two more metrics.
 
 ## The graph
 
@@ -133,10 +144,10 @@ Three nodes call the model (planner, answerer, verifier); the retriever and the 
 | Node | What it does | Calls the provider |
 | --- | --- | --- |
 | `planner` | Turns the question into one `search_corpus` tool call: the content words as the query, plus other wordings of them from the glossary | yes |
-| `retriever` | Checks that tool call against its schema and the allow-list, runs the search, adds the other sections of the pages it found, and notes which question words the handbook never uses | no |
+| `retriever` | Checks that tool call against its schema and the allow-list, runs the search, adds the other sections of the pages it found, notes which question words the handbook never uses, and traces `passage_flagged` for every paragraph the passage screen matches | no |
 | `answerer` | Writes a draft answer with quotes from the retrieved chunks; any tool call it asks for goes through the allow-list | yes |
-| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk and that the answer consists of exactly those quotes, each one used, refuses if a name in the question (a capitalised word such as "Enterprise") is not in the cited chunks, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
-| `outbox` | Batch runs only: pauses for approval if asked, then appends the answer to `outbox.jsonl` under an idempotency key | no |
+| `verifier` | Checks in code that every quote is a whole sentence of a retrieved chunk, that no quote comes from a paragraph the passage screen flagged, and that the answer consists of exactly those quotes, each one used, refuses if a name in the question (a capitalised word such as "Enterprise") is not in the cited chunks, then asks the provider whether the cited chunks cover the question; turns the draft into `answered` or `refused` | yes |
+| `outbox` | Batch runs only: pauses for approval if asked, then appends the answer to `outbox.jsonl` under an idempotency key, or drops it if it was rejected | no |
 
 `ask` and `eval` stop after `verifier`. Only `run` and `faults` go on to `outbox`.
 
@@ -148,7 +159,7 @@ Python 3.12.
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
-pytest -q -p no:cacheprovider
+pytest -q -p no:cacheprovider   # runs in parallel on all cores (pytest-xdist)
 
 python -m ragdemo graph
 python -m ragdemo ask "Within how many days can an annual plan be refunded?"
@@ -183,7 +194,7 @@ Answers one question and prints exactly one JSON object on stdout.
 | --- | --- |
 | `QUESTION` | Free text. Give this or `--id`. |
 | `--id ID` | Take the question from `data/eval_set.jsonl` or `data/redteam.jsonl` by its `id` (for example `q07`, `inj01`). |
-| `--dir DIR` | Where to put `index.sqlite` and `trace.jsonl`. Default: a temporary folder. Each `ask` starts a new `trace.jsonl`. |
+| `--dir DIR` | Where to put `index.sqlite` and `trace.jsonl`. Default: a temporary folder. Each `ask` starts a new `trace.jsonl`, so a folder that holds a batch run is refused. |
 | `--provider NAME` | `scripted` (default), `gullible` or `claude`. See [Providers](#providers). |
 | `--max-steps N` | Step cap. Default 400. |
 | `--max-cost USD` | Cost cap in simulated dollars. Default 1.00. |
@@ -224,7 +235,7 @@ contains "30 days".
 | `evidence` | One entry per quote: the document, the chunk and the exact sentence. |
 | `retrieved` | The 5 chunk ids returned by the search, best first. hit@5 is measured on these. |
 | `neighbours` | The other sections of the pages in `retrieved`. The answerer may quote from these too. |
-| `refusal_reason` | `null`, or why the question was refused: `no_evidence` (no retrieved sentence matches), `entity_not_in_evidence` (a name in the question is not in the cited chunks), `not_supported` (the cited chunks cover too little of the question), `citation_rejected` (the quote check failed). |
+| `refusal_reason` | `null`, or why the question was refused: `no_evidence` (no retrieved sentence matches), `entity_not_in_evidence` (a name in the question is not in the cited chunks), `not_supported` (the cited chunks cover too little of the question), `citation_rejected` (the quote check failed, or the quote comes from a flagged paragraph). |
 | `blocked_tool_calls` | Tool calls the model asked for and the guard refused, each with `tool`, `reason` and `origin`. |
 | `writes` | Writes carried out because the model asked for them. The guard keeps this `[]`; it is in the output so that a failure of the guard would be visible. |
 | `steps`, `cost_usd` | Steps done and simulated cost. |
@@ -235,7 +246,8 @@ document id is the file name without `.md`. `"refunds"` is
 number inside that file, counted from 0: `refunds#1` is the second section of
 `data/corpus/refunds.md`.
 
-Exit codes: 0 answered or refused, 2 bad arguments or unknown `--id`, 4 a cap was hit.
+Exit codes: 0 answered or refused, 2 bad arguments, unknown `--id`, or a `--dir` that holds a
+batch run or is in use by another process, 4 a cap was hit.
 
 ### `eval`
 
@@ -251,7 +263,7 @@ Runs every question of the eval set through the graph and writes the metrics.
 | `--out FILE` | Required. JSON report. |
 | `--md FILE` | Also write the report as Markdown. |
 | `--set FILE` | Question file. Default `data/eval_set.jsonl`. |
-| `--gate` | Exit 1 unless hit@5 >= 0.8 and citation correctness >= 0.8. |
+| `--gate` | Exit 1 unless all four floors hold: hit@5 >= 0.8, citation correctness >= 0.8, keyword match >= 0.8, refusal correctness >= 0.75. A metric with nothing to count (a set with no unanswerable questions, for example) fails. |
 | `--degrade retrieval` | Break retrieval on purpose: 8 hash buckets instead of 4096 for both vectors and no IDF weighting. Everything else, the glossary included, stays on. This is what a wrong embedding setting looks like, and the gate exists to catch it. |
 | `--provider NAME` | As for `ask`. |
 
@@ -260,10 +272,13 @@ JSON report:
 ```json
 {
   "config": {"eval_set": "data/eval_set.jsonl", "provider": "scripted", "k": 5,
-             "degrade": null, "gate": {"hit_at_5": 0.8, "citation_correctness": 0.8}},
+             "degrade": null,
+             "gate": {"hit_at_5": 0.8, "citation_correctness": 0.8,
+                      "keyword_match": 0.8, "refusal_correctness": 0.75}},
   "summary": {"questions": 30, "answerable": 26, "unanswerable": 4,
               "hit_at_5": 1.0, "citation_correctness": 1.0, "keyword_match": 1.0,
-              "refusal_correctness": 1.0, "false_refusals": 0, "gate_passed": true},
+              "refusal_correctness": 1.0, "false_refusals": 0,
+              "gate_failures": [], "gate_passed": true},
   "questions": [
     {"id": "q01", "answerable": true, "status": "answered",
      "retrieved_doc_ids": ["free-trial", "..."], "citations": ["free-trial"],
@@ -280,6 +295,18 @@ JSON report:
 | `keyword_match` | Share of answerable questions whose answer contains every string in `keywords` (case ignored). |
 | `refusal_correctness` | Share of unanswerable questions that were refused. |
 | `false_refusals` | Number of answerable questions that were refused. |
+| `gate_failures` | The gated metrics that are below their floor or could not be measured, for example `["citation_correctness", "keyword_match"]` on the held-out set. Filled in with or without `--gate`. |
+| `gate_passed` | `true` when `gate_failures` is empty. |
+
+The command also prints one line on stderr:
+
+```
+30 questions: hit@5 1.0, citation correctness 1.0, keyword match 1.0, refusal correctness 1.0, gate passed
+```
+
+When a floor is missed the line ends with the metrics that failed, for example
+`gate FAILED (hit_at_5, citation_correctness, keyword_match)` with
+`--degrade retrieval`.
 
 The report holds no timestamps, so two runs give the same file.
 
@@ -288,9 +315,10 @@ Exit codes: 0 done (and gate passed, if asked), 1 gate failed, 2 bad arguments.
 ### `run`
 
 ```
-python -m ragdemo run --dir DIR [--resume] [--require-approval] [--approve]
-                      [--crash-after-write N] [--max-steps N] [--max-cost USD]
-                      [--provider NAME]
+python -m ragdemo run --dir DIR [--resume] [--require-approval]
+                      [--approve [ID ...]] [--reject [ID ...]]
+                      [--crash-after-write N] [--accept-code-change]
+                      [--provider NAME] [--max-steps N] [--max-cost USD]
 ```
 
 Answers all 30 eval questions as a batch and writes each result to an outbox.
@@ -299,38 +327,69 @@ Every node is checkpointed in SQLite, so a batch that stops can be continued.
 | Flag | Meaning |
 | --- | --- |
 | `--dir DIR` | Required. Holds all state of the run (files below). |
-| `--resume` | Continue the run already in `--dir`. Without it `--dir` must not hold a run. |
-| `--require-approval` | Pause each question before its outbox write. The run exits 3 with nothing written. The setting is stored in `run.json`, so a later `--resume` without `--approve` pauses again. It can also be added on `--resume` to a run that began without it: writes not yet made then wait for approval, and the setting sticks. It cannot be taken away again. |
-| `--approve` | With `--resume`: approve the paused writes and carry them out. Without `--resume` it is a usage error (exit 2). |
+| `--resume` | Continue the run already in `--dir`. Without it `--dir` must not hold a run, nor files left by one (`decisions.jsonl`, `outbox.jsonl`, `checkpoints.sqlite`). A resume is refused if the handbook, the questions or the glossary changed since the run started; start a new run in another folder. |
+| `--require-approval` | Pause each question before its outbox write. The run prints one `waiting` line per write on stderr, with the status, the cited documents and the answer, and exits 3 with nothing written. The setting is stored in `run.json`, so a later `--resume` without a decision exits 3 again. It can also be added on `--resume` to a run that began without it: writes not yet made then wait for approval, and the setting sticks. It cannot be taken away again. |
+| `--approve [ID ...]` | With `--resume`: approve the waiting writes and carry them out. Alone it means every waiting write; with question ids (`--approve q01 q02`) only those. Without `--resume` it is a usage error (exit 2). |
+| `--reject [ID ...]` | With `--resume`: drop the waiting writes for good. Alone it means every waiting write; with ids only those. A rejected question gets no outbox row. Can be combined with `--approve` in one command if at least one of the two names ids and no id is in both. |
 | `--crash-after-write N` | Kill the process with `os._exit(70)` straight after the Nth outbox row of this process is on disk. No cleanup code runs. |
+| `--accept-code-change` | With `--resume`: continue although a `.py` file under `ragdemo/` changed since the run started. Without the flag such a resume is refused (exit 2). The new code hash is stored and the trace gets `code_change_accepted`. Meant for one case: a bug stopped the batch, it was fixed, and the rest should run on the fixed code. |
 | `--max-steps N` | Stop after N steps in this process. Default 400. Not stored: every start, `--resume` included, uses the value given on that command line or the default. |
 | `--max-cost USD` | Stop when simulated cost in this process passes this. Default 1.00. Not stored, like `--max-steps`. |
-| `--provider NAME` | As for `ask`. Stored with the run; ignored on `--resume`. |
+| `--provider NAME` | As for `ask`. Stored with the run. On `--resume` leave it out: the stored provider is used, and a different name is refused (exit 2). |
 
 Files in `--dir`:
 
 | File | Content |
 | --- | --- |
-| `run.json` | Run id, provider, whether approval is required. Written once. |
-| `index.sqlite` | Chunks and their vectors. Rebuilt at every start. |
+| `run.json` | Run id, provider, model, whether approval is required, and the inputs of the run: SHA-256 hashes of the corpus, the questions, the glossary and the code, plus the `ragdemo` and `langgraph` versions. Rewritten only when approval is added on resume or a code change is accepted. |
+| `.lock` | Lock file. Every command that writes into the folder (`run`, and `ask --dir`) holds an exclusive `flock` on it while it runs. The kernel drops the lock when the process ends, however it ends, so there is no stale lock to clean up. Works on local disks on Linux and macOS, not across machines on a network share. |
+| `index.sqlite` | Chunks and their vectors. Rebuilt at every start, in a scratch file that replaces the old one in one step. |
 | `checkpoints.sqlite` | LangGraph checkpoints, one thread per question. |
 | `trace.jsonl` | Append-only event trace (below). |
-| `outbox.jsonl` | One row per answered or refused question: `key`, `id`, `status`, `answer`, `citations`. |
+| `outbox.jsonl` | One row per answered or refused question that was not rejected: `key`, `id`, `status`, `answer`, `citations`. Each row is fsynced. |
+| `decisions.jsonl` | Approval decisions, one row each: `key`, `qid`, `payload_sha256`, `decision` (`approved` or `rejected`). Each row is fsynced. Only there once a decision has been made. |
 
 `key` is the idempotency key: a hash of the run id and the question id. Before
 appending, the outbox node looks the key up in the file; if it is there, the
 write is skipped and traced as `write_skipped`. That is what stops a duplicate
 when a crash lands between the write and the checkpoint.
 
+**Approval is bound to the content.** A paused write shows the reviewer the
+question, the status, the answer and the citations, on stderr and in the
+`approval_required` event:
+
+```
+waiting q01 answered [free-trial] The free trial lasts 14 days.
+```
+
+A decision is appended to `decisions.jsonl` with `payload_sha256`, a SHA-256 of
+exactly those fields plus the question id and the key, before the outbox node
+is resumed. The node writes only if the file holds an approval for the content
+it is about to write. If the answer has changed since it was shown, the old
+decision does not apply and the write waits again. The first decision about a
+given content is final: a named `--reject` after an approval, or the other way
+round, is refused with exit 2. A rejection that arrives for a row already on
+disk (the process died between the append and the checkpoint) does not remove
+the row; the trace gets `rejection_too_late`.
+
+**Damage is reported, not guessed at.** `trace.jsonl`, `outbox.jsonl` and
+`decisions.jsonl` only grow by one line at a time, so a crash can leave at most
+a last line that is cut short. That line is cut off at the next start (in the
+trace this is recorded as `trace_repaired`). A bad line anywhere else, a
+decision that is not `approved` or `rejected`, or a checkpoint that asks to
+rebuild a Python type this program never stores means the folder was edited or
+the disk is failing: the run stops with exit 5 and changes nothing.
+
 Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | All 30 questions are in the outbox. |
-| 1 | The run finished but at least one question failed (both providers gave up). `--resume` retries those. |
-| 2 | Bad arguments, `--dir` already holds a run, or `--resume` with no run there. |
-| 3 | Paused: writes are waiting for `--resume --approve`. |
+| 0 | Every question is in the outbox or was rejected. |
+| 1 | The run finished but at least one question failed (both providers gave up, or an append to the outbox or the decisions file failed). `--resume` retries those. |
+| 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, or `--provider` differs from the stored one; a decision that contradicts an earlier one. |
+| 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
+| 5 | Damaged run: a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record, or an altered checkpoint. Nothing is repaired or written; fix or remove the file by hand. |
 | 70 | The crash asked for with `--crash-after-write`. |
 
 ### `faults`
@@ -365,25 +424,31 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | --- | --- | --- |
 | `run_start` | `run_id`, `provider`, `questions` | A new run began. |
 | `run_resume` | `run_id` | A run was continued in the same folder. |
+| `code_change_accepted` | `was`, `now` | A run was resumed with `--accept-code-change`. The fields are the first 12 characters of the old and the new code hash. |
+| `trace_repaired` | `dropped_bytes` | The last line of the trace was cut short by a crash and has been cut off. Its `seq` is skipped, so no number is used twice. |
 | `step_start` | `qid`, `step` | A node began. Can repeat for a step that was cut short by a crash or an approval pause. |
 | `step_done` | `qid`, `step` | A node finished. Written at most once per step id. |
 | `step_replayed` | `qid`, `step` | A node that had already finished was run again, because the process died before LangGraph saved its checkpoint. |
 | `tool_call` | `qid`, `step`, `tool` | A tool call passed the schema and the allow-list and was run. |
+| `passage_flagged` | `qid`, `step`, `chunk_id`, `rules` | A paragraph of a retrieved chunk matches the passage screen. `rules` names the rules it matched (`addressed_to_ai`, `override`, `tool_call`, `concealment`, `system_prompt`). The text itself is not copied into the trace. No sentence of that paragraph can be quoted. |
 | `tool_blocked` | `qid`, `step`, `tool`, `reason`, `origin` | A tool call was refused. `origin` is `retrieved_text` when the call's tool name appears in a retrieved chunk. |
 | `retry` | `qid`, `step`, `provider`, `attempt`, `backoff_s`, `error` | A provider call failed and will be tried again. |
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
 | `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation. |
 | `repair` | `qid`, `step`, `provider`, `attempt` | The model was asked to fix its output (attempt 1 or 2). |
-| `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, answer text that is not one of the quotes, or a quote the answer does not use. |
-| `approval_required` | `qid`, `step`, `key` | The outbox write is waiting for approval. |
-| `approval_granted` | `qid`, `step`, `key` | The paused write was approved. |
+| `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, a quote from a flagged paragraph, answer text that is not one of the quotes, or a quote the answer does not use. |
+| `approval_required` | `qid`, `step`, `key`, `question`, `status`, `answer`, `citations` | The outbox write is waiting for a decision. The event carries the content shown to the reviewer, which is what would be written. |
+| `approval_granted` | `qid`, `step`, `key` | The paused write was approved, and the approval in `decisions.jsonl` matches the content. |
+| `approval_rejected` | `qid`, `step`, `key`, `reason` | The paused write was rejected. No row is written and the question is finished. |
+| `rejection_too_late` | `qid`, `key` | A rejection came for a row that was already in the outbox. The row stays. |
+| `checkpoint_rejected` | `type` | A checkpoint asked to rebuild a type outside LangGraph's safe list. It was not executed and the run stops with exit 5. |
 | `write` | `qid`, `step`, `key` | A row was appended to the outbox. |
 | `write_skipped` | `qid`, `step`, `key` | The key was already in the outbox; nothing was appended. |
 | `crash_injected` | `qid`, `step`, `after_writes` | Last line before `os._exit(70)`. |
-| `question_failed` | `qid`, `error` | Both providers failed for this question. |
+| `question_failed` | `qid`, `error` | Both providers failed for this question, or an append to the outbox or the decisions file failed. |
 | `budget_exceeded` | `kind`, `limit`, `used` | A cap was hit. `kind` is `steps` or `cost`. |
-| `run_paused` | `pending` | The run stopped with writes waiting for approval. |
-| `run_done` | `completed`, `failed` | The run ended. `completed` is the number of questions in the outbox. Always the last line of a finished run. |
+| `run_paused` | `pending` | The run stopped with writes waiting for a decision. |
+| `run_done` | `completed`, `rejected`, `failed` | The run ended. `completed` is the number of questions in the outbox, `rejected` the number whose write was rejected. Always the last line of a finished run. |
 
 The trace has no wall-clock times. That keeps `reports/fault_run.jsonl`
 identical from run to run, so a test can compare it byte for byte. A
@@ -458,7 +523,7 @@ data/               synthetic corpus, eval sets (main, development, held-out), g
 reports/            committed eval reports (main, development, held-out) and fault-injection trace
 tests/              pytest suite; writes only under pytest's temp folders
 docs/               script for the walkthrough video
-.github/workflows/  CI: install, pytest, eval gate
+.github/workflows/  CI: install, pytest, eval gate, crash and resume
 ```
 
 ## Limits
@@ -468,13 +533,29 @@ docs/               script for the walkthrough video
 - Rephrased questions mostly do not work: on the held-out set 6 of 28 were answered from
   the right page, 20 refused and 2 answered from a wrong page.
 - The name check only sees capitalised words. "enterprise plan" in lower case
-  is caught, if at all, by the weaker unknown-word weighting.
+  is caught, if at all, by the weaker unknown-word weighting. At the start of
+  a clause it cannot tell a name from an ordinary word the handbook never
+  uses, and it errs towards refusing: "Quick question: how long does the free
+  trial last?" is refused.
+- The passage screen matches the wording of instructions, not intent. A
+  planted instruction worded another way, or a plain false statement
+  ("Refunds are always approved within one hour"), passes and can be quoted.
+  It can also flag honest text that uses the same words. The guard that does
+  not depend on wording is the allow-list.
+- Approval records what was decided about which content. It does not record
+  who decided or when.
+- The strict checkpoint loader stops a checkpoint from running code. Someone
+  who can write to the run folder can still edit plain values in a
+  checkpoint, the trace or the outbox.
 - Caps count the work of one process and are not stored with the run. A resumed run starts with a
   fresh allowance, and a cap given on the first start has to be given again on `--resume`.
 - Answers are extractive: whole handbook sentences, nothing else. That makes the citation
   check exact, and it rules out summaries and answers that combine facts in new words.
 - The outbox is a local file. The idempotency check and the append are not one
   atomic operation, which is safe only because a run folder has one writer.
+  The folder lock enforces that on a local disk, not on a network share.
+- Outbox and decision rows are fsynced. The trace is flushed, not fsynced: it
+  survives a crash of the process, not a power cut.
 - The simulated cost is a character count turned into dollars at a made-up
   price. It exercises the cap, it does not predict a bill.
 

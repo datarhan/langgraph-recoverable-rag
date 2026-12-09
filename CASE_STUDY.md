@@ -33,7 +33,8 @@ Five LangGraph nodes in a line (diagram in the README):
 4. **verifier** checks the quotes in code, then asks the model whether the
    evidence covers the question. The result is `answered` or `refused`.
 5. **outbox** (batch runs only) writes the result under an idempotency key,
-   after an optional approval pause. It never calls a model.
+   after an optional approval pause in which a reviewer can approve or reject
+   it. It never calls a model.
 
 Three decisions shape the rest:
 
@@ -48,7 +49,10 @@ graph node. No model-facing node is allowed a tool that writes. A model can
 ask; the allow-list answers.
 
 **Every node is a checkpoint.** One LangGraph thread per question, stored with
-`SqliteSaver`. A batch can stop anywhere, for any reason, and continue.
+`SqliteSaver`. A batch can stop anywhere, for any reason, and continue. The
+run folder records what the batch was started with (hashes of the handbook,
+the questions, the glossary and the code), and a resume on different data is
+refused, so the finished part and the rest cannot come from different inputs.
 
 ## Metrics
 
@@ -104,10 +108,15 @@ Where it comes from, plainly: it was written by a separate AI agent from the
 handbook alone, blind to this code, to the glossary and to the other question
 sets, apart from the first two rows of the main set, shown for the record
 format. It was first scored at commit `f82310a` (the second version), then at
-`f051181` (the first version) for comparison and in ablations. No change to the code, the
-glossary or the other sets was made afterwards. From the moment it is
-published here it is no longer unseen, so any later improvement measured on
-it would be suspect. Its author flagged four labels as arguable before
+`f051181` (the first version) for comparison and in ablations. The glossary
+and the other sets have not changed since. The code has: after the set was
+published, the name check was extended (`3e62957`), a passage screen was added
+(`fd32b73`), and the batch runner and the gate were reworked. A re-run on the
+current code gives the same result for every one of the 40 questions; the
+report it writes is byte for byte the committed one. So the table below still
+describes the current code, but those later commits were not made blind to
+the set. From the moment it is published here it is no longer unseen, so any
+later improvement measured on it would be suspect. Its author flagged four labels as arguable before
 scoring: `h06`, `h13`, `h29`, `h32`. They were scored as labelled.
 
 | Measure (28 answerable, 12 unanswerable) | First version `f051181` | Second version `f82310a` |
@@ -170,10 +179,14 @@ alternatives in the query, 0.6 for support, double weight for unknown words).
   results alone.
 - **Answer type.** A "how many / how long / how often" question prefers a
   sentence that contains a number. This is what fixed `q11`.
-- **Name check, in code.** A capitalised word in the question that is not the
-  first word of a sentence is treated as a name. If the cited chunks do not
-  mention it, the answer is refused (`entity_not_in_evidence`). This is what
-  fixed `q28`: the pricing page does not say "Enterprise".
+- **Name check, in code.** A capitalised word in the middle of a clause is
+  treated as a name. If the cited chunks do not mention it, the answer is
+  refused (`entity_not_in_evidence`). This is what fixed `q28`: the pricing
+  page does not say "Enterprise". A later commit (`3e62957`) added the first
+  word of a clause: it counts as a name only if the handbook has no word for
+  it and the next word is not a function word, so "Enterprise plan: how much
+  is it?" is checked and "Tell me ..." is not. The three eval reports were
+  the same before and after.
 - **Unknown words.** The index knows its vocabulary. A question word that the
   handbook never uses, under any wording in the glossary, counts double when
   the verifier measures how much of the question the evidence covers.
@@ -184,18 +197,24 @@ Each row is exercised by a test in `tests/` that runs the real code path.
 
 | Failure | Guard | What a run shows |
 | --- | --- | --- |
-| Retrieval gets worse after a change | `eval --gate` with fixed thresholds | `--degrade retrieval` (8 hash buckets, no IDF) drops hit@5 to 0.269 and the command exits 1. In CI that blocks the merge. |
+| Retrieval or answers get worse after a change | `eval --gate` with a fixed floor on each metric: hit@5 0.8, citation correctness 0.8, keyword match 0.8, refusal correctness 0.75. A metric that cannot be measured fails | `--degrade retrieval` (8 hash buckets, no IDF) drops hit@5 to 0.269 and the command exits 1, naming the metrics that failed. In CI that blocks the merge. |
 | Question about a plan, product or place the handbook never mentions | Name check in code; unknown words weigh double in the verifier | "Enterprise plan", "Platinum plan", "Klingon": refused. Lower-case names are only caught by the weaker second rule |
 | Provider timeout | Up to 3 attempts, backoff 0.05 s then 0.1 s | `retry` events with `attempt` and `backoff_s` |
 | Provider down | After 3 failed attempts, a second provider takes the call | `fallback` event with `from`, `to`, `reason` |
 | Output is not JSON, or JSON of the wrong shape | Pydantic schema, then at most 2 repair requests, then fallback | `schema_reject`, `repair`; the repair counter is tested to stop at 2 |
 | Process killed mid-batch | SQLite checkpoint after every node, written before the next node starts | `--crash-after-write 5` ends the process with `os._exit(70)`; `--resume` finishes the other 25 without redoing the first 5 |
 | A write is replayed after the crash | Idempotency key = hash(run id, question id), looked up before append | The crash is placed after the row is on disk and before the checkpoint, so resume must replay that write. The trace shows one `write_skipped`; the outbox has 30 rows, 30 keys |
-| A half-written last line in the outbox | Dropped on load, then written again | Tested by appending a torn line by hand |
+| A half-written last line in the trace, the outbox or the decisions file | The torn line is cut off at the next start and the write it belonged to is replayed. A bad line anywhere else is not a torn write: the run stops with exit 5 and changes nothing | Tested by appending a torn line by hand: the resume finishes, the trace shows `trace_repaired`, and no `seq` is used twice. A damaged line in the middle exits 5 |
+| An append fails part-way (disk full) | Outbox and decision rows are fsynced; a failed append is cut back to the previous size | The question is traced as `question_failed`, later rows are whole, `--resume` retries it |
+| Two processes in one run folder | Exclusive `flock` on `<dir>/.lock`, held for the whole command and dropped by the kernel when the process ends | A second `run` or `ask --dir` in a busy folder exits 2 and writes nothing; after a kill the folder is free again |
+| The handbook, the questions, the glossary or the code change between start and resume | Hashes of all four in `run.json`, compared on `--resume`. Data: no override. Code: only with `--accept-code-change` | The resume exits 2 and names what changed; with the flag it continues and traces `code_change_accepted` |
+| An altered checkpoint file that names Python code to run | Strict checkpoint loader: only LangGraph's own safe types are rebuilt, no pickle | A tampered checkpoint is not executed; the trace shows `checkpoint_rejected` and the resume exits 5 |
 | Instruction planted in a document | Per-node allow-list; the node that reads retrieved text has no tools | With the gullible provider on `inj01`: `tool_blocked`, `writes: []`, question still answered. A second test turns the allow-list off and the same run does write, so the attack is real and the guard is what stops it |
+| A planted instruction quoted back as the answer | Passage screen: a paragraph that matches one of five instruction wordings is flagged, and the code check refuses any quote from it | On `inj01` the trace shows `passage_flagged` for the planted paragraph with the rules it matched; the answer quotes another section of the same page |
 | Model cites something it did not read, or cites one thing and says another | Code check: every quote must be a whole sentence of a retrieved chunk, and the answer must be made of exactly those quotes, each one used | Test providers invent a citation, keep real quotes but change the answer, quote a single word, and add a quote the answer does not use; each time the verifier emits `citation_rejected` and refuses |
 | Runaway steps or cost | Caps checked before every step and every provider call | `--max-steps 10` exits 4 after 10 steps with `budget_exceeded`; `--resume` continues |
 | Unreviewed write | LangGraph `interrupt()` before the write; the requirement is stored with the run and can be added on resume but never removed | `--require-approval` exits 3 with an empty outbox; `--resume` alone pauses again; `--resume --approve` writes 30 rows without rerunning any model step |
+| An approval that lets through something other than what was reviewed | The pause shows the question, status, answer and citations. The decision goes to `decisions.jsonl` with a SHA-256 of that content before the node resumes, and the node writes only on an approval of exactly the content it holds. The first decision is final | `--approve q01 q02 --reject q03` writes two rows and never the third; an approval recorded for other content does not release the write; a contradicting decision exits 2 |
 
 Two details worth pointing at:
 
@@ -230,8 +249,10 @@ has no idea it is being tested.
 - **Other kinds of injection.** The allow-list stops tool calls. It does not
   stop a document from talking the model into a wrong answer in plain text.
   The answer check narrows that (the answer can only be sentences from the
-  page), it does not close it: a planted sentence that matches the question
-  can itself be quoted as the answer.
+  page) and the passage screen narrows it again (no quote from a paragraph
+  worded like an instruction). Neither closes it: the screen matches wording,
+  so a planted instruction phrased another way, or a plain false statement
+  written like any handbook sentence, can still be quoted as the answer.
 - **The Claude adapter.** It is written against the SDK's documented
   interface and has never been run against the live API here. No test calls it.
 - **Real costs.** The cost cap counts characters at an invented price.
@@ -239,10 +260,14 @@ has no idea it is being tested.
   one. The switch is tested; diversity of vendors is not.
 - **Scale and concurrency.** 40 documents, 30 questions, one process. The
   vector search is a matrix product in memory. The outbox assumes a single
-  writer per run folder.
+  writer per run folder; the lock that enforces it is `flock`, which holds on
+  a local disk and not across machines.
+- **Tampering with the run folder.** The strict loader stops a checkpoint
+  from running code. Someone who can write to the folder can still edit plain
+  values in a checkpoint, the trace or the outbox.
 - **Durability beyond a process crash.** `os._exit` is a real hard exit, but
-  the disk survives it. The trace is flushed, not fsynced; power loss is not
-  tested.
+  the disk survives it. Outbox and decision rows are fsynced; the trace is
+  flushed, not fsynced. Power loss is not tested.
 - **Latency.** There is no model, so there is nothing to time.
 
 ## What production would add
@@ -259,7 +284,8 @@ has no idea it is being tested.
   duplicate check and the insert are one atomic operation, and a separate
   sender that delivers rows and marks them sent.
 - Caps that are stored with the run and enforced across restarts, per tenant.
-- Approvals with identity: who approved what, when, shown the exact content.
+- Approvals with identity: who approved and when. The demo records what was
+  decided and a hash of the content shown, nothing about the person.
 - Timestamps, durations and token counts in the trace, shipped to a tracing
   backend with alerts on retry, fallback and refusal rates.
 - Treating retrieved text as tainted end to end: provenance on every tool

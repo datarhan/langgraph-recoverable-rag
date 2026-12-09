@@ -2,7 +2,7 @@
 
 For the repository owner. Record a terminal at a readable font size from a
 clean clone with the virtual environment active. When the video is uploaded,
-replace the "not recorded yet" line near the top of `README.md` with the link.
+replace `VIDEO_URL` in the "Walkthrough video" line of `README.md` with the link.
 
 Say at the start, in your own words: the model here is a scripted stand-in and
 the data is synthetic; the point is the recovery and the guards.
