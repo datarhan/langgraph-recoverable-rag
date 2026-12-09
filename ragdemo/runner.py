@@ -1,4 +1,5 @@
 """Batch runs: one LangGraph thread per question, checkpointed in SQLite, resumable."""
+import json
 import time
 from pathlib import Path
 
@@ -202,8 +203,12 @@ def _decisions(approve, reject, questions):
 
 
 def _waiting_line(payload: dict) -> str:
+    """One line per waiting write: id, the question, the status, the citations, the answer.
+    The question is quoted as a JSON string, so a quote inside it cannot end it early and
+    make the rest of the question read as the status and the answer."""
     cited = ", ".join(payload.get("citations", [])) or "-"
-    return (f"waiting {payload['qid']} {payload.get('status', '?')} [{cited}] "
+    asked = json.dumps(payload.get("question") or "", ensure_ascii=False)
+    return (f"waiting {payload['qid']} {asked} {payload.get('status', '?')} [{cited}] "
             f"{payload.get('answer') or '(no answer)'}")
 
 

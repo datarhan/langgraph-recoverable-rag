@@ -163,7 +163,7 @@ def test_s0_a_write_nobody_has_been_shown_is_paused_whatever_the_command_says(s0
     code, lines = resume(s0, require_approval=True, **command)
     assert code == PAUSED and rows(s0) == []
     assert names(s0).count("approval_required") == 1 and "approval_rejected" not in names(s0)
-    assert any(line.startswith("waiting q01") for line in lines)
+    assert 'waiting q01 "How long does the free trial last?" answered [free-trial] The free trial lasts 14 days.' in lines
 
 
 # --- S1 ------------------------------------------------------------------------------------

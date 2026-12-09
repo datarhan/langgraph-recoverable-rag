@@ -359,8 +359,11 @@ question, the status, the answer and the citations, on stderr and in the
 `approval_required` event:
 
 ```
-waiting q01 answered [free-trial] The free trial lasts 14 days.
+waiting q01 "How long does the free trial last?" answered [free-trial] The free trial lasts 14 days.
 ```
+
+The question is printed as a JSON string, so a quote inside it cannot make the
+rest of it read as the status or the answer.
 
 A decision is appended to `decisions.jsonl` with `payload_sha256`, a SHA-256 of
 exactly those fields plus the question id and the key, before the outbox node
