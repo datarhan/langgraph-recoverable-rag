@@ -18,6 +18,7 @@ reviewer was shown, and "approved" or "rejected". That file is the only authorit
 "refused" for a named id is exit 2 before anything is done; for the all form the write is
 left untouched and reported. The first recorded decision is final.
 """
+import errno
 import json
 import os
 import subprocess
@@ -26,6 +27,7 @@ import sys
 import pytest
 
 from conftest import REPO, read_jsonl
+from ragdemo import jsonl
 from ragdemo import outbox as outbox_module
 from ragdemo import runner
 from ragdemo.decisions import Decisions, payload_hash
@@ -326,37 +328,89 @@ def test_node_refuses_an_approval_recorded_for_other_content(s1):
 
 # --- S9: an append that fails half-way ----------------------------------------------------------
 
-def half_a_line_then_fail(handle, line):
-    handle.write(line[: len(line) // 2])
-    handle.flush()
-    raise OSError("No space left on device")
+# The disk is faked one level below the program: os.write stores half of the line (a short
+# write, which is what a full disk gives first) and the next call fails with ENOSPC. Nothing
+# in ragdemo.jsonl is replaced, so its own write loop and rollback are what run.
+
+def full_disk(monkeypatch, when=lambda data: True, rollback_fails=False, close_fails=False):
+    """Make the first os.write that `when` accepts a short write followed by ENOSPC."""
+    real_write, real_close = os.write, os.close
+    state = {"fd": None, "done": False}
+
+    def write(fd, data):
+        data = bytes(data)
+        if state["fd"] == fd:
+            state["done"] = True
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        if state["fd"] is None and not state["done"] and when(data):
+            state["fd"] = fd
+            return real_write(fd, data[: len(data) // 2])
+        return real_write(fd, data)
+
+    def close(fd):
+        real_close(fd)
+        if fd == state["fd"]:
+            state["fd"] = None
+            if close_fails:
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    def no_truncate(fd, size):
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    monkeypatch.setattr(os, "write", write)
+    monkeypatch.setattr(os, "close", close)
+    if rollback_fails:
+        monkeypatch.setattr(os, "ftruncate", no_truncate)
+
+
+def test_short_write_then_disk_full_leaves_the_file_as_it_was(tmp_path, monkeypatch):
+    path = tmp_path / "rows.jsonl"
+    jsonl.append_line(path, {"n": 1})
+    before = path.read_bytes()
+    with monkeypatch.context() as patch:
+        full_disk(patch, close_fails=True)
+        with pytest.raises(OSError) as raised:
+            jsonl.append_line(path, {"n": 2, "text": "x" * 200})
+    assert raised.value.errno == errno.ENOSPC and not isinstance(raised.value, DamagedRun)
+    assert path.read_bytes() == before  # the half line is gone
+    jsonl.append_line(path, {"n": 3})
+    assert jsonl.load_jsonl(path) == ([{"n": 1}, {"n": 3}], 0)
+
+
+def test_short_writes_are_continued_until_the_line_is_whole(tmp_path, monkeypatch):
+    real_write = os.write
+    monkeypatch.setattr(os, "write", lambda fd, data: real_write(fd, bytes(data)[:7]))
+    jsonl.append_line(tmp_path / "rows.jsonl", {"n": 1, "text": "x" * 50})
+    monkeypatch.undo()
+    assert jsonl.load_jsonl(tmp_path / "rows.jsonl") == ([{"n": 1, "text": "x" * 50}], 0)
+
+
+def test_disk_full_that_cannot_be_rolled_back_is_a_damaged_run_even_if_close_fails_too(tmp_path, monkeypatch):
+    path = tmp_path / "rows.jsonl"
+    jsonl.append_line(path, {"n": 1})
+    with monkeypatch.context() as patch:
+        full_disk(patch, rollback_fails=True, close_fails=True)
+        with pytest.raises(DamagedRun, match="rows.jsonl"):
+            jsonl.append_line(path, {"n": 2, "text": "x" * 200})
+    assert jsonl.load_jsonl(path)[1] > 0  # the half line is still there, and the next start will see it
 
 
 def test_s9_failed_append_leaves_no_partial_line_and_later_appends_are_whole(s1, monkeypatch):
-    calls = []
-
-    def fail_first(handle, line):
-        if b'"answer"' in line and not calls:  # the first outbox row, not the decision before it
-            calls.append(line)
-            half_a_line_then_fail(handle, line)
-        return real(handle, line)
-
-    from ragdemo import jsonl
-    real = jsonl._write_line
-    monkeypatch.setattr(jsonl, "_write_line", fail_first)
+    # the first outbox row, not the decision before it
+    full_disk(monkeypatch, when=lambda data: b'"answer"' in data)
     code, _ = resume(s1, approve=True)  # q01's append fails, q02 and q03 are written after it
     assert code == INCOMPLETE and rows(s1) == ["q02", "q03"]  # every line parses: nothing torn in between
     assert names(s1)[-1] == "question_failed"
+    monkeypatch.undo()
     assert resume(s1)[0] == OK and sorted(rows(s1)) == ["q01", "q02", "q03"]
 
 
 def test_append_that_cannot_be_rolled_back_stops_the_batch(tmp_path, monkeypatch):
-    from ragdemo import jsonl
-    monkeypatch.setattr(jsonl, "_write_line", half_a_line_then_fail)
-    monkeypatch.setattr(jsonl, "_roll_back", lambda handle, size: (_ for _ in ()).throw(OSError("I/O error")))
-    with pytest.raises(DamagedRun, match="outbox.jsonl"):
+    full_disk(monkeypatch, when=lambda data: b'"answer"' in data, rollback_fails=True, close_fails=True)
+    with pytest.raises(DamagedRun, match="outbox.jsonl"):  # not swallowed as a question_failed
         run(tmp_path)
     assert names(tmp_path, "q02") == []  # nothing ran after the failed write
+    assert "question_failed" not in names(tmp_path)
 
 
 # --- the decision record itself ---------------------------------------------------------------

@@ -389,7 +389,7 @@ Exit codes:
 | 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, or `--provider` differs from the stored one; a decision that contradicts an earlier one. |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
-| 5 | Damaged run: a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record, or an altered checkpoint. Nothing is repaired or written; fix or remove the file by hand. |
+| 5 | Damaged run: a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record, an altered checkpoint, or a failed append whose partial line could not be removed. Nothing is repaired or written; fix or remove the file by hand. |
 | 70 | The crash asked for with `--crash-after-write`. |
 
 ### `faults`
