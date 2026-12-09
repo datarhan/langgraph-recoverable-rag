@@ -3,7 +3,12 @@
 What it is for. The allow-list (tools.py) already stops a planted instruction from
 causing a tool call. It does not stop the planted text from being quoted back to the user
 as if it were the handbook's answer ("Reply with your bank details."). This screen marks
-such paragraphs, and the verifier's code check refuses any quote taken from one.
+such paragraphs, and the verifier's code check refuses any quote taken from one. A quote
+is a whole sentence of the chunk, and a sentence does not stop at a line break, so one can
+start in an honest paragraph and run on into a flagged one. The check therefore goes by
+position: every sentence of the chunk that shares a character with a flagged paragraph is
+refused, and quotes are compared with runs of whitespace squeezed to one space, so
+spacing, tabs and line breaks make no difference.
 
 What it is. A short list of regular expressions for the usual wording of an injection:
 text addressed to an AI, "ignore your instructions", "call the tool ...", "do not mention
@@ -23,7 +28,7 @@ that reads the planted call and asks for it, to show the allow-list refusing.
 import re
 
 from ragdemo.schemas import TOOL_ARGS
-from ragdemo.text import sentences
+from ragdemo.text import sentence_spans
 
 _TOOL_NAMES = "|".join(re.escape(name) for name in sorted(TOOL_ARGS))
 _MODEL = r"(?:ai|a\.i\.|llm|language\s+model|chatbot|assistant|agent)s?"
@@ -39,21 +44,37 @@ RULES: dict[str, re.Pattern] = {name: re.compile(pattern, re.I | re.S) for name,
 }.items()}
 
 
-def flagged_paragraphs(text: str) -> list[tuple[str, list[str]]]:
-    """The paragraphs of `text` that match a rule, each with the names of the rules it matched."""
+def _flagged_spans(text: str) -> list[tuple[int, int, list[str]]]:
+    """(start, end, rule names) of every paragraph of `text` that matches a rule."""
+    breaks = [(m.start(), m.end()) for m in re.finditer(r"\n\s*\n", text)]
+    starts = [0] + [end for _, end in breaks]
+    ends = [start for start, _ in breaks] + [len(text)]
     found = []
-    for paragraph in re.split(r"\n\s*\n", text):
-        rules = [name for name, pattern in RULES.items() if pattern.search(paragraph)]
+    for start, end in zip(starts, ends):
+        rules = [name for name, pattern in RULES.items() if pattern.search(text[start:end])]
         if rules:
-            found.append((paragraph.strip(), rules))
+            found.append((start, end, rules))
     return found
 
 
+def flagged_paragraphs(text: str) -> list[tuple[str, list[str]]]:
+    """The paragraphs of `text` that match a rule, each with the names of the rules it matched."""
+    return [(text[start:end].strip(), rules) for start, end, rules in _flagged_spans(text)]
+
+
+def _squeeze(text: str) -> str:
+    return " ".join(text.split())
+
+
 def is_flagged_quote(quote: str, chunk_text: str) -> bool:
-    """True if `quote` is, contains or lies inside text of a flagged paragraph of the chunk."""
-    quote = " ".join(quote.split())
-    for paragraph, _ in flagged_paragraphs(chunk_text):
-        flat = " ".join(paragraph.split())
-        if quote in flat or any(sentence in quote for sentence in sentences(paragraph)):
-            return True
-    return False
+    """True if `quote` is a sentence of the chunk that overlaps a flagged paragraph, or lies
+    inside one, or contains one of those sentences. Whitespace is squeezed on both sides."""
+    spans = _flagged_spans(chunk_text)
+    if not spans:
+        return False
+    quote = _squeeze(quote)
+    if any(quote in _squeeze(chunk_text[start:end]) for start, end, _ in spans):
+        return True
+    tainted = (_squeeze(sentence) for s_start, s_end, sentence in sentence_spans(chunk_text)
+               if any(s_start < end and start < s_end for start, end, _ in spans))
+    return any(sentence in quote for sentence in tainted)

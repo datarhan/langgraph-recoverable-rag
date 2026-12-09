@@ -141,8 +141,19 @@ def made_of(answer: str, quotes: list[str]) -> bool:
     return unused_quotes(answer, quotes) == []
 
 
+def sentence_spans(text: str) -> list[tuple[int, int, str]]:
+    """Each sentence of `text` with where it lies: (start, end, sentence), `end` exclusive.
+    A line break does not end a sentence, so a sentence can run across a paragraph break."""
+    flat = text.replace("\n", " ")  # same length, so the offsets hold for `text` too
+    cuts = [(m.start(), m.end()) for m in _SENTENCE_END.finditer(flat)]
+    starts = [0] + [end for _, end in cuts]
+    ends = [start for start, _ in cuts] + [len(flat)]
+    return [(start, end, flat[start:end].strip()) for start, end in zip(starts, ends)
+            if flat[start:end].strip()]
+
+
 def sentences(text: str) -> list[str]:
-    return [s.strip() for s in _SENTENCE_END.split(text.replace("\n", " ")) if s.strip()]
+    return [sentence for _, _, sentence in sentence_spans(text)]
 
 
 _SHORT_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
