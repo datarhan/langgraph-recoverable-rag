@@ -1,22 +1,39 @@
-"""decisions.jsonl: the approval decisions of a run, one line per write, first one final.
+"""decisions.jsonl: the approval decisions of a run. It is the only authority for a write
+that needs approval.
 
-Why a file of its own. LangGraph stores the value a paused node was resumed with and
-hands it to the node again whenever the node is replayed. If the node fails after an
-approval (the disk is full, the process is killed), that stored "approved" would still be
-returned on a later resume, even one that carries a rejection. So the outbox node does not
-take its decision from the resume value alone: the runner records the decision here,
-fsynced, before it resumes the node, and the node writes only if the record says so.
+One line per decision: the write's idempotency key, a SHA-256 of exactly what the reviewer
+was shown (question, status, answer, citations), and "approved" or "rejected".
 
-The first recorded decision for a key is final. A later, different decision is refused by
-the runner; it is never silently replaced.
+Why a file of its own. LangGraph stores the value a paused node was resumed with and hands
+it to the node again whenever the node is replayed. If the node fails after an approval
+(disk full, process killed), that stored "approved" would still be returned on a later
+resume, even one that carries a rejection. So the resume value is not trusted on its own:
+the runner records the decision here, fsynced, before it resumes the node, and the node
+writes only if this file holds an approval for the very content it is about to write.
+
+Rules, all of them failing closed:
+- A decision counts only for the content it was made about. If the answer changes (the
+  checkpoints were lost and the question was answered again, or the code changed), the
+  old decision does not apply and the write waits for a new one.
+- The first decision about a given content is final. A different later one is refused.
+- A line that is not exactly one of the two decisions is damage (DamagedRun), never an
+  approval.
 """
+import hashlib
 import json
-import os
 from pathlib import Path
 
-from ragdemo.jsonl import cut_off, load_jsonl
+from ragdemo.errors import DamagedRun
+from ragdemo.jsonl import append_line, cut_off, load_jsonl
 
 APPROVED, REJECTED = "approved", "rejected"
+SHOWN_FIELDS = ("qid", "key", "question", "status", "answer", "citations")
+
+
+def payload_hash(payload: dict) -> str:
+    """Hash of what the reviewer is shown and the outbox node would write."""
+    shown = {field: payload[field] for field in SHOWN_FIELDS}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
 
 
 class Decisions:
@@ -24,21 +41,28 @@ class Decisions:
         self.path = Path(path)
         rows, torn_bytes = load_jsonl(self.path, required="key")
         cut_off(self.path, torn_bytes)  # a decision cut short was never acted on
-        self._by_key = {row["key"]: row["decision"] for row in rows}
+        self._made: dict[tuple[str, str], str] = {}
+        for number, row in enumerate(rows, start=1):
+            about, decision = (row["key"], row.get("payload_sha256")), row.get("decision")
+            if (decision not in (APPROVED, REJECTED) or not isinstance(about[1], str)
+                    or self._made.get(about, decision) != decision):
+                raise DamagedRun(f"{self.path} record {number} is not a valid decision, or contradicts an "
+                                 "earlier one. Nothing was written; repair or remove the file by hand.")
+            self._made[about] = decision
 
-    def get(self, key: str) -> str | None:
-        return self._by_key.get(key)
+    def get(self, key: str, payload_sha256: str) -> str | None:
+        """The decision made about this write with exactly this content, if any."""
+        return self._made.get((key, payload_sha256))
 
-    def record(self, key: str, qid: str, decision: str) -> None:
+    def record(self, key: str, qid: str, decision: str, payload_sha256: str) -> None:
         """Put the decision on disk. Recording the same decision again is a no-op."""
         if decision not in (APPROVED, REJECTED):
             raise ValueError(f"not a decision: {decision!r}")
-        if self._by_key.get(key, decision) != decision:
-            raise ValueError(f"{qid} was {self._by_key[key]} earlier; the first decision is final")
-        if key in self._by_key:
+        earlier = self._made.get((key, payload_sha256))
+        if earlier == decision:
             return
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"key": key, "qid": qid, "decision": decision}) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        self._by_key[key] = decision
+        if earlier is not None:
+            raise ValueError(f"{qid} was {earlier} earlier; the first decision is final")
+        append_line(self.path, {"key": key, "qid": qid, "payload_sha256": payload_sha256,
+                                "decision": decision})
+        self._made[(key, payload_sha256)] = decision

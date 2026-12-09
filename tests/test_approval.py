@@ -4,6 +4,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from conftest import read_jsonl
+from ragdemo.decisions import payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.pipeline import build_deps
 from ragdemo.providers.scripted import ScriptedProvider
@@ -130,7 +131,7 @@ def test_resume_value_alone_never_writes(tmp_path, value):
 @pytest.mark.parametrize("value", ["yes", "rejected", True, ["approved"]], ids=repr)
 def test_recorded_approval_still_needs_the_matching_resume_value(tmp_path, value):
     graph, thread, deps, tracer, payload = paused_graph(tmp_path)
-    deps.decisions.record(payload["key"], "q", "approved")
+    deps.decisions.record(payload["key"], "q", "approved", payload_hash(payload))
     with pytest.raises(ApprovalMissing):
         graph.invoke(Command(resume=value), thread)
     assert not (tmp_path / "outbox.jsonl").exists() and "write" not in tracer.names()
@@ -138,14 +139,14 @@ def test_recorded_approval_still_needs_the_matching_resume_value(tmp_path, value
 
 def test_recorded_approval_with_the_matching_resume_value_writes(tmp_path):
     graph, thread, deps, tracer, payload = paused_graph(tmp_path)
-    deps.decisions.record(payload["key"], "q", "approved")
+    deps.decisions.record(payload["key"], "q", "approved", payload_hash(payload))
     graph.invoke(Command(resume="approved"), thread)
     assert len(read_jsonl(tmp_path / "outbox.jsonl")) == 1 and "approval_granted" in tracer.names()
 
 
 def test_recorded_rejection_ends_the_thread_without_a_write(tmp_path):
     graph, thread, deps, tracer, payload = paused_graph(tmp_path)
-    deps.decisions.record(payload["key"], "q", "rejected")
+    deps.decisions.record(payload["key"], "q", "rejected", payload_hash(payload))
     graph.invoke(Command(resume="rejected"), thread)
     assert not (tmp_path / "outbox.jsonl").exists()
     assert tracer.rows[-2]["event"] == "approval_rejected"

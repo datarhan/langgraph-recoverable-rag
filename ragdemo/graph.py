@@ -6,7 +6,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from ragdemo.budget import Budget
-from ragdemo.decisions import APPROVED, REJECTED, Decisions
+from ragdemo.decisions import APPROVED, REJECTED, Decisions, payload_hash
 from ragdemo.glossary import Glossary
 from ragdemo.modelcall import ModelCaller
 from ragdemo.outbox import Outbox, idempotency_key
@@ -127,16 +127,20 @@ def build_graph(deps: Deps | None, checkpointer=None):
             # resume the node starts again from the top and interrupt() returns the value
             # passed to Command(resume=...). LangGraph replays that value on every later run
             # of this node, so it is not trusted on its own: the decision that counts is the
-            # one recorded in decisions.jsonl, and the resume value has to agree with it.
-            resumed_with = interrupt({"qid": qid, "key": key, "question": state["question"],
-                                      "status": result["status"], "answer": result["answer"],
-                                      "citations": result["citations"]})
-            decision = deps.decisions.get(key)
-            if decision is None or not isinstance(resumed_with, str) or resumed_with != decision:
-                raise ApprovalMissing(f"{qid}: resumed without a recorded decision that matches")
+            # one recorded in decisions.jsonl for exactly this content, and the resume value
+            # has to agree with it.
+            payload = {"qid": qid, "key": key, "question": state["question"],
+                       "status": result["status"], "answer": result["answer"],
+                       "citations": result["citations"]}
+            resumed_with = interrupt(payload)
+            decision = deps.decisions.get(key, payload_hash(payload))  # about exactly this content
+            if not isinstance(resumed_with, str) or resumed_with != decision:
+                raise ApprovalMissing(f"{qid}: no recorded decision for this content matches the resume")
             if decision == REJECTED:
                 deps.tracer.emit("approval_rejected", qid=qid, step=step, key=key, reason="rejected")
                 return {"written": False}
+            if decision != APPROVED:  # nothing but the exact approval reaches the write below
+                raise ApprovalMissing(f"{qid}: {decision!r} is not an approval")
             deps.tracer.emit("approval_granted", qid=qid, step=step, key=key)
         row = {"id": qid, "status": result["status"], "answer": result["answer"],
                "citations": result["citations"]}

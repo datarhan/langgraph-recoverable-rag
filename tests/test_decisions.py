@@ -9,6 +9,11 @@ S4 approved and finished                              nothing           nothing 
 S5 rejected, node not finished (crash)                finish, no write  refused, no write finish, no write
 S6 rejected and finished                              nothing           refused (id) / nothing (all)   nothing
 S7 delivered before approval was required             finish, 1 row     finish, 1 row     too late, row stays
+S8 decision on record is about other content          still waiting     write (new decision)   no write (new decision)
+S9 approved, append wrote half a line and failed      write (retry), file whole           as S2
+
+A decision is one line of decisions.jsonl: the write's key, a hash of exactly what the
+reviewer was shown, and "approved" or "rejected". That file is the only authority.
 
 "refused" for a named id is exit 2 before anything is done; for the all form the write is
 left untouched and reported. The first recorded decision is final.
@@ -23,8 +28,8 @@ import pytest
 from conftest import REPO, read_jsonl
 from ragdemo import outbox as outbox_module
 from ragdemo import runner
-from ragdemo.decisions import Decisions
-from ragdemo.errors import UsageError
+from ragdemo.decisions import Decisions, payload_hash
+from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.evaluate import load_questions
 from ragdemo.outbox import idempotency_key
 from ragdemo.paths import EVAL_SET
@@ -69,9 +74,22 @@ def key_of(folder, qid="q01"):
     return idempotency_key(json.loads((folder / "run.json").read_text())["run_id"], qid, "answer")
 
 
-def record(folder, decision):
-    """The state a crash leaves right after a decision reached the disk and before the node ran."""
-    Decisions(folder / "decisions.jsonl").record(key_of(folder), "q01", decision)
+def shown(folder, qid="q01"):
+    """What the reviewer was shown for `qid`: the payload of its approval_required event."""
+    event = [r for r in read_jsonl(folder / "trace.jsonl")
+             if r["event"] == "approval_required" and r["qid"] == qid][-1]
+    return {k: v for k, v in event.items() if k not in ("seq", "event", "step")}
+
+
+def recorded(folder, qid="q01"):
+    return Decisions(folder / "decisions.jsonl").get(key_of(folder, qid), payload_hash(shown(folder, qid)))
+
+
+def record(folder, decision, **changed):
+    """The state a crash leaves right after a decision reached the disk and before the node ran.
+    `changed` alters the payload the decision is about."""
+    payload = {**shown(folder), **changed}
+    Decisions(folder / "decisions.jsonl").record(key_of(folder), "q01", decision, payload_hash(payload))
 
 
 @pytest.fixture
@@ -156,7 +174,7 @@ def test_s1_plain_resume_keeps_waiting(s1):
 def test_s1_approve_writes(s1, command, written):
     resume(s1, **command)
     assert rows(s1) == written
-    assert Decisions(s1 / "decisions.jsonl").get(key_of(s1)) == "approved"
+    assert recorded(s1) == "approved"
 
 
 @pytest.mark.parametrize("command", [REJECT_ID, REJECT_ALL], ids=str)
@@ -218,7 +236,9 @@ def test_rejecting_a_row_that_was_already_delivered_is_reported_as_too_late(stat
     assert "approval_rejected" not in names(folder)
     assert "rejection_too_late" in names(folder) and names(folder)[-1] == "step_done"
     assert any("q01" in line and "already delivered" in line for line in lines)
-    assert Decisions(folder / "decisions.jsonl").get(key_of(folder)) != "rejected"
+    decisions = folder / "decisions.jsonl"
+    assert not decisions.exists() or '"rejected"' not in "".join(
+        line for line in decisions.read_text().splitlines() if '"q01"' in line)
 
 
 # --- S4 and S6: decided and finished ----------------------------------------------------------
@@ -264,15 +284,127 @@ def test_s5_approve_after_a_recorded_rejection_writes_nothing(s5):
     assert any("q01" in line and "rejected earlier" in line for line in lines)
 
 
+# --- S8: the decision on record is about other content ----------------------------------------
+
+@pytest.fixture
+def s8(s1):
+    record(s1, "approved", answer="The free trial lasts 90 days.")  # somebody approved a different answer
+    return s1
+
+
+def test_s8_approval_of_other_content_does_not_release_this_content(s8):
+    code, lines = resume(s8)
+    assert code == PAUSED and rows(s8) == []
+    assert any(line.startswith("waiting q01") for line in lines)  # still undecided, still shown
+
+
+@pytest.mark.parametrize("command, written", [(APPROVE_ID, ["q01"]), (REJECT_ID, [])], ids=str)
+def test_s8_a_new_decision_about_the_content_shown_is_taken(s8, command, written):
+    resume(s8, **command)
+    assert rows(s8) == written
+    assert recorded(s8) == ("approved" if written else "rejected")
+
+
+def test_node_refuses_an_approval_recorded_for_other_content(s1):
+    """Below the runner: even resumed with "approved", the node checks the hash itself."""
+    from langgraph.types import Command
+
+    from ragdemo.checkpoints import open_checkpoints
+    from ragdemo.graph import ApprovalMissing, build_graph
+    from ragdemo.pipeline import build_deps
+    from ragdemo.providers.scripted import ScriptedProvider
+
+    record(s1, "approved", citations=["plans-and-pricing"])
+    run_id = json.loads((s1 / "run.json").read_text())["run_id"]
+    deps = build_deps(s1, ScriptedProvider(), run_id=run_id, require_approval=True)
+    with open_checkpoints(s1 / "checkpoints.sqlite") as checkpoints:
+        graph = build_graph(deps, checkpoints.saver)
+        with pytest.raises(ApprovalMissing):
+            graph.invoke(Command(resume="approved"), {"configurable": {"thread_id": f"{run_id}:q01"}})
+    assert rows(s1) == []
+
+
+# --- S9: an append that fails half-way ----------------------------------------------------------
+
+def half_a_line_then_fail(handle, line):
+    handle.write(line[: len(line) // 2])
+    handle.flush()
+    raise OSError("No space left on device")
+
+
+def test_s9_failed_append_leaves_no_partial_line_and_later_appends_are_whole(s1, monkeypatch):
+    calls = []
+
+    def fail_first(handle, line):
+        if b'"answer"' in line and not calls:  # the first outbox row, not the decision before it
+            calls.append(line)
+            half_a_line_then_fail(handle, line)
+        return real(handle, line)
+
+    from ragdemo import jsonl
+    real = jsonl._write_line
+    monkeypatch.setattr(jsonl, "_write_line", fail_first)
+    code, _ = resume(s1, approve=True)  # q01's append fails, q02 and q03 are written after it
+    assert code == INCOMPLETE and rows(s1) == ["q02", "q03"]  # every line parses: nothing torn in between
+    assert names(s1)[-1] == "question_failed"
+    assert resume(s1)[0] == OK and sorted(rows(s1)) == ["q01", "q02", "q03"]
+
+
+def test_append_that_cannot_be_rolled_back_stops_the_batch(tmp_path, monkeypatch):
+    from ragdemo import jsonl
+    monkeypatch.setattr(jsonl, "_write_line", half_a_line_then_fail)
+    monkeypatch.setattr(jsonl, "_roll_back", lambda handle, size: (_ for _ in ()).throw(OSError("I/O error")))
+    with pytest.raises(DamagedRun, match="outbox.jsonl"):
+        run(tmp_path)
+    assert names(tmp_path, "q02") == []  # nothing ran after the failed write
+
+
 # --- the decision record itself ---------------------------------------------------------------
+
+def test_unknown_decision_value_in_the_file_is_damage_not_an_approval(s1):
+    with open(s1 / "decisions.jsonl", "a") as f:
+        f.write(json.dumps({"key": key_of(s1), "qid": "q01", "payload_sha256": payload_hash(shown(s1)),
+                            "decision": "maybe"}) + "\n")
+    with pytest.raises(DamagedRun, match="decisions.jsonl"):
+        resume(s1, approve=True)
+    assert rows(s1) == []
+
+
+def test_node_writes_only_on_the_exact_approval_even_if_the_record_says_something_else(tmp_path):
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+
+    from ragdemo.graph import ApprovalMissing, build_graph
+    from ragdemo.pipeline import build_deps
+    from ragdemo.providers.scripted import ScriptedProvider
+
+    deps = build_deps(tmp_path, ScriptedProvider(), require_approval=True)
+    deps.decisions.get = lambda key, sha: "maybe"  # as if a bad value had got past loading
+    graph, thread = build_graph(deps, InMemorySaver()), {"configurable": {"thread_id": "t"}}
+    graph.invoke({"qid": "q", "question": "How long does the free trial last?", "deliver": True}, thread)
+    with pytest.raises(ApprovalMissing):
+        graph.invoke(Command(resume="maybe"), thread)
+    assert not (tmp_path / "outbox.jsonl").exists()
+
+
+@pytest.mark.parametrize("leftover", ["decisions.jsonl", "outbox.jsonl", "checkpoints.sqlite"])
+def test_new_run_refuses_a_folder_with_files_of_an_earlier_run(s1, leftover):
+    """Keys are derived from the inputs, so a leftover decision or row would count for the new run."""
+    resume(s1, approve=["q01"])
+    for name in ("run.json", "decisions.jsonl", "outbox.jsonl", "checkpoints.sqlite"):
+        if name != leftover:
+            (s1 / name).unlink()
+    with pytest.raises(UsageError, match=leftover):
+        run(s1, require_approval=True)
+
 
 def test_decision_is_on_disk_before_the_write_it_allows(s1, monkeypatch):
     seen = []
     real = outbox_module.Outbox.append
 
-    def spy(self, key, *args):
-        seen.append(Decisions(s1 / "decisions.jsonl").get(key))
-        return real(self, key, *args)
+    def spy(self, key, row, qid, step):
+        seen.append(recorded(s1, qid))
+        return real(self, key, row, qid, step)
 
     monkeypatch.setattr(outbox_module.Outbox, "append", spy)
     resume(s1, approve=True)
@@ -281,12 +413,13 @@ def test_decision_is_on_disk_before_the_write_it_allows(s1, monkeypatch):
 
 def test_first_recorded_decision_wins(tmp_path):
     decisions = Decisions(tmp_path / "decisions.jsonl")
-    decisions.record("k", "q01", "approved")
+    decisions.record("k", "q01", "approved", "sha-a")
     with pytest.raises(ValueError):
-        decisions.record("k", "q01", "rejected")
+        decisions.record("k", "q01", "rejected", "sha-a")
     with pytest.raises(ValueError):
-        decisions.record("k2", "q02", "maybe")
-    assert Decisions(tmp_path / "decisions.jsonl").get("k") == "approved"
+        decisions.record("k2", "q02", "maybe", "sha-b")
+    reloaded = Decisions(tmp_path / "decisions.jsonl")
+    assert reloaded.get("k", "sha-a") == "approved" and reloaded.get("k", "sha-other") is None
 
 
 def test_conflicting_named_decision_is_refused_before_anything_else_is_decided(s6):

@@ -25,6 +25,7 @@ from ragdemo.errors import UsageError
 from ragdemo.paths import CORPUS_DIR, GLOSSARY
 
 DATA_INPUTS = ("corpus", "questions", "glossary")
+RUN_FILES = ("decisions.jsonl", "outbox.jsonl", "checkpoints.sqlite")
 
 
 def _digest(parts) -> str:
@@ -65,6 +66,12 @@ def create(folder: Path, questions: list[dict], provider_name: str, model: str |
     path = Path(folder) / "run.json"
     if path.exists():
         raise UsageError(f"{folder} already holds a run; use --resume or another --dir")
+    # Keys and thread ids are derived from the inputs, so rows, decisions or checkpoints left
+    # behind by an earlier run would be taken for this run's own. Refuse instead of adopting them.
+    leftovers = [name for name in RUN_FILES if (Path(folder) / name).exists()]
+    if leftovers:
+        raise UsageError(f"{folder} has no run.json but holds files of an earlier run "
+                         f"({', '.join(leftovers)}); use an empty --dir")
     # Derived from the inputs, not random: the same batch gets the same keys and the
     # committed fault trace stays identical from run to run.
     digest = hashlib.sha256(json.dumps([provider_name, questions], sort_keys=True).encode())

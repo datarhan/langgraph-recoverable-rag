@@ -8,7 +8,7 @@ from ragdemo import manifest
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.checkpoints import open_checkpoints
 from ragdemo.errors import UsageError
-from ragdemo.decisions import APPROVED, REJECTED
+from ragdemo.decisions import APPROVED, REJECTED, payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.lock import folder_lock
 from ragdemo.modelcall import ModelCallFailed
@@ -93,14 +93,26 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
             checkpoints.refuse_if_tampered(tracer)
             return snapshot
 
-        # A decision that contradicts an earlier one for a named id stops the command before
-        # it decides anything. The one exception is handled below: rejecting a row that is
-        # already on disk is reported as too late.
+        def waiting(snapshot):
+            """(payload shown to the reviewer, decision already recorded for it), or (None, None)."""
+            if not snapshot.interrupts:
+                return None, None
+            payload = snapshot.interrupts[0].value
+            return payload, deps.decisions.get(payload["key"], payload_hash(payload))
+
+        # A named decision that contradicts an earlier one stops the command before it decides
+        # anything. The one exception is handled below: rejecting a row that is already on
+        # disk but not yet checkpointed is reported as too late.
         for qid in sorted(named):
-            recorded, delivered = deps.decisions.get(keys[qid]), keys[qid] in deps.outbox.keys
-            too_late = decide(qid) == REJECTED and delivered and not _finished(state_of(qid))
-            if recorded and recorded != decide(qid) and not too_late:
-                raise UsageError(f"{qid} was {recorded} earlier{' and has been delivered' if delivered else ''}"
+            snapshot, delivered = state_of(qid), keys[qid] in deps.outbox.keys
+            if _finished(snapshot):
+                earlier = APPROVED if snapshot.values.get("written") else REJECTED
+                earlier = earlier if stored["require_approval"] else None
+            else:
+                earlier = waiting(snapshot)[1]
+            too_late = decide(qid) == REJECTED and delivered and not _finished(snapshot)
+            if earlier and earlier != decide(qid) and not too_late:
+                raise UsageError(f"{qid} was {earlier} earlier{' and has been delivered' if delivered else ''}"
                                  "; the first decision is final")
 
         completed = rejected = failed = pending = 0
@@ -114,33 +126,37 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 written = snapshot.values.get("written")
                 completed, rejected = completed + bool(written), rejected + (not written)
                 continue
-            wanted, recorded = decide(qid), deps.decisions.get(key)
-            if key in deps.outbox.keys:
-                if wanted == REJECTED:
-                    tracer.emit("rejection_too_late", qid=qid, key=key)
-                    report(f"{qid} was already delivered before this rejection; the row stays in the outbox")
-            elif recorded:
-                if wanted and wanted != recorded:
-                    report(f"{qid} was {recorded} earlier and that has not been carried out yet; a plain "
-                           "--resume does it. This command's decision does not apply to it")
-                    pending += 1
-                    continue
-            elif snapshot.interrupts:
-                if wanted is None:
-                    pending += 1  # still waiting; do not run the node again just to pause again
-                    report(_waiting_line(snapshot.interrupts[0].value))
-                    continue
-                deps.decisions.record(key, qid, wanted)  # on disk before the node may act on it
-                recorded = wanted
+            wanted = decide(qid)
+            payload, recorded = waiting(snapshot)
             try:
+                if key in deps.outbox.keys:
+                    if wanted == REJECTED:
+                        tracer.emit("rejection_too_late", qid=qid, key=key)
+                        report(f"{qid} was already delivered before this rejection; the row stays in the outbox")
+                elif payload is not None:
+                    if recorded and wanted and wanted != recorded:
+                        report(f"{qid} was {recorded} earlier and that has not been carried out yet; a plain "
+                               "--resume does it. This command's decision does not apply to it")
+                        pending += 1
+                        continue
+                    if not recorded and wanted is None:
+                        pending += 1  # still waiting; do not run the node again just to pause again
+                        report(_waiting_line(payload))
+                        continue
+                    if not recorded:
+                        # On disk, bound to the content shown, before the node may act on it.
+                        deps.decisions.record(key, qid, wanted, payload_hash(payload))
+                        recorded = wanted
                 # durability="sync": the checkpoint is on disk before the next node starts.
                 graph.invoke(_next_input(snapshot, row, recorded), thread, durability="sync")
             except BudgetExceeded as cap:
                 tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
                 return EXIT_BUDGET
             except (ModelCallFailed, OSError, ApprovalMissing) as error:
-                # OSError: the outbox append failed (disk full, permissions). The decision is
-                # recorded, the row is not written, and --resume tries the same write again.
+                # OSError: an append to the outbox or to decisions.jsonl failed (disk full,
+                # permissions). jsonl.append_line has already cut the file back to its
+                # previous size, so later appends are safe; if it could not, it raised
+                # DamagedRun, which is not caught here and stops the batch. --resume retries.
                 tracer.emit("question_failed", qid=qid, error=str(error))
                 failed += 1
                 continue

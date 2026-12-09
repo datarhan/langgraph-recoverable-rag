@@ -1,10 +1,9 @@
 """The outbox: a JSONL file where every row carries an idempotency key."""
 import hashlib
-import json
 import os
 from pathlib import Path
 
-from ragdemo.jsonl import cut_off, load_jsonl
+from ragdemo.jsonl import append_line, cut_off, load_jsonl
 
 CRASH_EXIT_CODE = 70
 
@@ -31,10 +30,7 @@ class Outbox:
         """Append `row` unless `key` is already there. Returns False for a duplicate."""
         if key in self.keys:
             return False
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"key": key, **row}) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        append_line(self.path, {"key": key, **row})  # fsynced, or rolled back and raised
         self.keys.add(key)
         self.appended += 1
         if self.crash_after == self.appended:

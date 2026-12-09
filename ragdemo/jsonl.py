@@ -8,6 +8,7 @@ means the file was edited or the disk is failing, and the program does not
 guess: it raises DamagedRun and leaves the file as it found it.
 """
 import json
+import os
 from pathlib import Path
 
 from ragdemo.errors import DamagedRun
@@ -41,6 +42,39 @@ def cut_off(path: Path, torn_bytes: int) -> None:
     if torn_bytes:
         with open(path, "r+b") as f:
             f.truncate(Path(path).stat().st_size - torn_bytes)
+
+
+def append_line(path: Path, row: dict) -> None:
+    """Append one record and fsync it, or leave the file exactly as it was.
+
+    If the write fails part-way (disk full, I/O error) the file is cut back to its
+    previous size, so a later append cannot land behind half a line. If even that fails
+    the file can no longer be trusted and DamagedRun stops the batch.
+    """
+    with open(path, "ab") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        try:
+            _write_line(handle, (json.dumps(row) + "\n").encode())
+        except OSError as error:
+            try:
+                _roll_back(handle, size)
+            except OSError as second:
+                raise DamagedRun(f"{path}: a write failed ({error}) and the partial line could not be "
+                                 f"removed ({second}). The run is stopped; check the disk, then --resume "
+                                 "cuts the torn line off.") from error
+            raise
+
+
+def _write_line(handle, line: bytes) -> None:
+    handle.write(line)
+    handle.flush()
+    os.fsync(handle.fileno())  # on disk before anyone is told the record exists
+
+
+def _roll_back(handle, size: int) -> None:
+    handle.truncate(size)
+    handle.flush()
+    os.fsync(handle.fileno())
 
 
 _BAD = object()
