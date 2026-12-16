@@ -33,11 +33,34 @@ def checkout_stays_clean():
 
 @pytest.fixture(scope="session", autouse=True)
 def approval_key_in_a_temp_folder(tmp_path_factory):
-    """Approval decisions are signed with a key that lives outside the run folder, by default
-    ~/.ragdemo/approval.key. The tests, and every process they start, use one in pytest's
-    temp folder instead (each xdist worker has its own), so a test run never touches ~."""
+    """Every batch run is signed with a key that lives outside the run folder, by default
+    ~/.ragdemo/approval.key, and keeps its head next to it. The tests, and every process
+    they start, use a key in pytest's temp folder instead (each xdist worker has its own),
+    so a test run never touches ~."""
     os.environ["RAGDEMO_APPROVAL_KEY_FILE"] = str(tmp_path_factory.mktemp("approval-key") / "ragdemo" / "approval.key")
     yield
+
+
+def signed_run_of(folder):
+    """The signed run in `folder`, checked the way a resume checks it."""
+    from ragdemo import manifest
+    from ragdemo.approval_key import key_file, load_key
+
+    stored = manifest.read(folder)
+    return manifest.verify(folder, stored, load_key(folder, create=False), key_file())
+
+
+def new_signed_run(folder, run_id="run-test"):
+    """A signed run with no run.json, for tests that drive Decisions or the graph directly."""
+    import secrets
+
+    from ragdemo.approval_key import key_file, load_key
+    from ragdemo.runhead import RunHead, SignedRun
+
+    key = load_key(folder, create=True)
+    stored = {"run_id": run_id, "instance": secrets.token_hex(16), "mac": "0" * 64}
+    head = RunHead.create(key_file(), stored, folder)
+    return SignedRun(run_id, stored["instance"], key, key_file(), head)
 
 
 def run_cli(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:

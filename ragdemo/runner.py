@@ -7,7 +7,7 @@ from pathlib import Path
 from langgraph.types import Command
 
 from ragdemo import manifest
-from ragdemo.approval_key import load_key
+from ragdemo.approval_key import KEY_FILE_ENV, ApprovalKeyError, key_file, load_key
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.checkpoints import newest_checkpoint_ns, open_checkpoints
 from ragdemo.errors import DamagedRun, UsageError
@@ -24,18 +24,22 @@ from ragdemo.jsonl import load_jsonl
 from ragdemo.trace import FileTracer, read_trace
 
 EXIT_OK, EXIT_INCOMPLETE, EXIT_USAGE, EXIT_APPROVAL, EXIT_BUDGET = 0, 1, 2, 3, 4
+# Written only in a run that requires approval. (rejection_too_late is not among them: a
+# --reject given to a run without approval can meet a row already on disk.)
+APPROVAL_EVENTS = ("approval_required", "approval_granted", "approval_rejected")
 
 
 def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=False, reject=False,
               require_approval=False, crash_after=None, max_steps=None, max_cost=None,
               provider_name=None, wrap_provider=None, sleep=time.sleep,
-              accept_code_change=False, report=lambda line: None) -> int:
+              accept_code_change=False, report=lambda line: None, key_path=None) -> int:
     """Answer `questions` into `folder`/outbox.jsonl. Returns the process exit code.
 
     `approve` and `reject` are False, True (every waiting write) or a collection of question
     ids. `report` receives one line of text per write that is waiting for a decision.
     `wrap_provider` lets the fault-injection run put a wrapper around the provider;
-    nothing else in this function knows about faults.
+    nothing else in this function knows about faults. `key_path` is the approval key that
+    signs the run (default: approval_key.key_file()).
     """
     folder = Path(folder)
     require_data()
@@ -46,35 +50,30 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
     with folder_lock(folder):  # one writer per folder; a second process gets a UsageError
         return _run_locked(folder, questions, resume, approve, reject, require_approval, crash_after,
                            max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
-                           report)
+                           report, Path(key_path) if key_path else key_file())
 
 
 def _run_locked(folder: Path, questions, resume, approve, reject, require_approval, crash_after,
                 max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
-                report) -> int:
+                report, key_path: Path) -> int:
     accepted = None
     if resume:
-        # Every check first. Nothing in the folder changes until all of them have passed.
-        stored, accepted, decisions = _check_before_resume(folder, questions, provider_name, accept_code_change)
+        # Every check first. Nothing changes, in the folder or in the run's head, until all of
+        # them have passed.
+        stored, accepted, run, decisions = _check_before_resume(folder, questions, provider_name,
+                                                                accept_code_change, require_approval, key_path)
         provider = make_provider(stored["provider"])
         if stored["model"] != getattr(provider, "model", None):
             raise UsageError(f"this run was started with model {stored['model']}; the provider is now set "
                              f"to {getattr(provider, 'model', None)}. Restore the setting or start a new run")
-        # Stricter on resume is allowed and is stored. Looser is not: once a run
-        # requires approval, only an approval lets its writes through.
-        stricter = require_approval and not stored["require_approval"]
-        stored["require_approval"] = stored["require_approval"] or require_approval
-        if stored["require_approval"] or approve or reject:
-            # A key that cannot be trusted stops the run before it writes. Not made here: a run
-            # that holds signed decisions needs the key that signed them (decisions.py).
-            load_key(folder, create=False)
+        run.head.repair()  # a crash left it one step behind the files; they have been checked
     else:
         provider = make_provider(provider_name or "scripted")
-        if require_approval:
-            load_key(folder, create=True)  # made now, so a key that cannot be used stops the run first
-        stored = manifest.create(folder, questions, provider.name, getattr(provider, "model", None),
-                                 require_approval)
-        decisions = Decisions(folder / "decisions.jsonl", stored["run_id"])
+        # Every run is signed, so a key that cannot be used stops it before run.json exists.
+        key = load_key(folder, create=True, path=key_path)
+        stored, run = manifest.create(folder, questions, provider.name, getattr(provider, "model", None),
+                                      require_approval, key, key_path)
+        decisions = Decisions(folder / "decisions.jsonl", run)
     run_id = stored["run_id"]
 
     # From here on files change: the torn last line of the trace is cut off, code_change_accepted
@@ -82,8 +81,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
     tracer = FileTracer(folder / "trace.jsonl")
     if accepted:
         tracer.emit("code_change_accepted", **accepted)
-    if resume and (accepted or stricter):
-        manifest.save(folder, stored)
+        stored = manifest.save(folder, stored, run)
     done_steps = {e["step"] for e in read_trace(folder / "trace.jsonl") if e["event"] == "step_done"}
     if wrap_provider:
         provider = wrap_provider(provider)
@@ -211,18 +209,39 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
     return EXIT_OK if failed == 0 else EXIT_INCOMPLETE
 
 
-def _check_before_resume(folder: Path, questions, provider_name, accept_code_change):
+def _check_before_resume(folder: Path, questions, provider_name, accept_code_change, require_approval,
+                         key_path: Path):
     """Read and check everything a resume depends on before it changes a byte: the clock,
-    run.json, trace.jsonl, outbox.jsonl, decisions.jsonl (every signature) and the
-    checkpoint of every thread (no type this program never stores). Damage raises
+    run.json (its signature, and that it is the version the run's head names), trace.jsonl,
+    outbox.jsonl, decisions.jsonl (every signature, the chain, where the head says it ends)
+    and the checkpoint of every thread (no type this program never stores). Damage raises
     DamagedRun (exit 5) while every file is still as it was. A torn last line is not damage
     here; it is cut off once all the checks have passed. Returns (run.json, accepted code
-    change or None, the checked decisions)."""
+    change or None, the signed run, the checked decisions)."""
     _refuse_if_clock_is_behind(folder / "checkpoints.sqlite")
-    stored, accepted = manifest.load_for_resume(folder, questions, provider_name, accept_code_change)
-    load_jsonl(folder / "trace.jsonl", required="seq")
+    stored = manifest.read(folder)
+    key = load_key(folder, create=False, path=key_path)
+    if key is None:
+        raise ApprovalKeyError(f"there is no approval key at {key_path}, and this run was signed with one. Set "
+                               f"{KEY_FILE_ENV} to the key file the run was started with: a run can only be "
+                               "resumed where its key is")
+    run = manifest.verify(folder, stored, key, key_path)
+    accepted = manifest.check_inputs(stored, questions, provider_name, accept_code_change)
+    if require_approval and not stored["require_approval"]:
+        raise UsageError("this run was started without --require-approval, and rows may already have been "
+                         "written without approval. It cannot be added on --resume; start a new run with "
+                         "--require-approval in another --dir")
+    trace = load_jsonl(folder / "trace.jsonl", required="seq")[0]
     load_jsonl(folder / "outbox.jsonl", required="key")
-    decisions = Decisions(folder / "decisions.jsonl", stored["run_id"])
+    decisions = Decisions(folder / "decisions.jsonl", run)
+    if not stored["require_approval"]:
+        # run.json is signed, so this cannot happen unless a file was changed by someone who
+        # holds the key, or by a bug. Either way approvals in a run that needs none are wrong.
+        events = sorted({e["event"] for e in trace if e.get("event") in APPROVAL_EVENTS})
+        if decisions.count or events:
+            found = "decisions.jsonl holds approval records" if decisions.count else f"the trace holds {events[0]}"
+            raise DamagedRun(f"{folder / 'run.json'} says this run needs no approval, but {found}. One of "
+                             "them was changed. Nothing was written.")
     path = folder / "checkpoints.sqlite"
     if path.exists():
         with open_checkpoints(path) as checkpoints:
@@ -234,7 +253,7 @@ def _check_before_resume(folder: Path, questions, provider_name, accept_code_cha
                     raise DamagedRun(f"{path}: the checkpoint of {row['id']} cannot be read ({error}). "
                                      "Nothing was changed.") from error
                 checkpoints.refuse_if_tampered()
-    return stored, accepted, decisions
+    return stored, accepted, run, decisions
 
 
 def _refuse_if_clock_is_behind(path: Path) -> None:

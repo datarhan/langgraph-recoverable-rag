@@ -3,8 +3,8 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from conftest import read_jsonl
-from ragdemo.decisions import payload_hash
+from conftest import new_signed_run, read_jsonl
+from ragdemo.decisions import Decisions, payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.pipeline import build_deps
 from ragdemo.providers.scripted import ScriptedProvider
@@ -106,7 +106,8 @@ def test_reject_without_resume_is_a_usage_error(cli, tmp_path):
 
 def paused_graph(tmp_path):
     tracer = MemoryTracer()
-    deps = build_deps(tmp_path, ScriptedProvider(), tracer=tracer, require_approval=True)
+    decisions = Decisions(tmp_path / "decisions.jsonl", new_signed_run(tmp_path))
+    deps = build_deps(tmp_path, ScriptedProvider(), tracer=tracer, require_approval=True, decisions=decisions)
     graph = build_graph(deps, InMemorySaver())
     thread = {"configurable": {"thread_id": "t"}}
     graph.invoke({"qid": "q", "question": "How long does the free trial last?", "deliver": True}, thread)

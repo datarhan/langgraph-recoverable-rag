@@ -34,8 +34,9 @@ Everything runs offline with no API key.
 | A document tells the model to call a tool | Per-node allow-list; no model-facing node may write | `ragdemo/tools.py` |
 | A planted instruction is quoted back as the answer | Passage screen: a paragraph worded like an instruction to a model, or one with a hidden character, a modifier letter inside a word or a word of mixed scripts, is flagged and cannot be quoted. A heuristic for English text (see Limits) | `ragdemo/screen.py` |
 | A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
-| A write nobody signed off | LangGraph `interrupt()` before the write | `ragdemo/graph.py` |
+| A write nobody signed off | LangGraph `interrupt()` before the write. `--approve` covers only writes that an earlier command printed | `ragdemo/graph.py`, `ragdemo/runner.py` |
 | An approval given for one answer lets a different answer through | The decision is stored with a SHA-256 of the content shown; the write needs an approval of exactly that content | `ragdemo/decisions.py` |
+| Someone who can write to the run folder approves a write, turns approval off or puts back older files | `run.json` and every decision record are signed with a key kept outside the run folder; the records are chained, and a head next to the key says where `run.json` and the records end | `ragdemo/approval_key.py`, `ragdemo/runhead.py` |
 | Answer cites something it did not read, or says more than it cites | Quote and answer check in code: answers are extractive | `ragdemo/graph.py` |
 
 Each row has tests that run the real code path, and the batch behaviour can be
@@ -326,8 +327,8 @@ Every node is checkpointed in SQLite, so a batch that stops can be continued.
 | --- | --- |
 | `--dir DIR` | Required. Holds all state of the run (files below). |
 | `--resume` | Continue the run already in `--dir`. Without it `--dir` must not hold a run, nor files left by one (`decisions.jsonl`, `outbox.jsonl`, `checkpoints.sqlite`). A resume is refused if the handbook, the questions or the glossary changed since the run started; start a new run in another folder. |
-| `--require-approval` | Pause each question before its outbox write. The run prints one `waiting` line per write on stderr, with the status, the cited documents and the answer, and exits 3 with nothing written. The setting is stored in `run.json`, so a later `--resume` without a decision exits 3 again. It can also be added on `--resume` to a run that began without it: writes not yet made then wait for approval, and the setting sticks. It cannot be taken away again. |
-| `--approve [ID ...]` | With `--resume`: approve the waiting writes and carry them out. Alone it means every waiting write; with question ids (`--approve q01 q02`) only those. Without `--resume` it is a usage error (exit 2). |
+| `--require-approval` | Pause each question before its outbox write. The run prints one `waiting` line per write on stderr, with the status, the cited documents and the answer, and exits 3 with nothing written. The setting is stored in the signed `run.json`, so a later `--resume` without a decision exits 3 again. It is fixed when the run starts: `--require-approval` on the resume of a run started without it is refused (exit 2), because rows may already have been written without approval. Start a new run with the flag instead. |
+| `--approve [ID ...]` | With `--resume`: approve the waiting writes and carry them out. Alone it means every waiting write; with question ids (`--approve q01 q02`) only those. An approval covers only a write that an earlier command printed as `waiting`: a write nobody has seen (the process was killed at the pause before its line was printed) is printed now and waits for the next decision. Without `--resume` it is a usage error (exit 2). |
 | `--reject [ID ...]` | With `--resume`: drop the waiting writes for good. Alone it means every waiting write; with ids only those. A rejected question gets no outbox row. Can be combined with `--approve` in one command if at least one of the two names ids and no id is in both. |
 | `--crash-after-write N` | Kill the process with `os._exit(70)` straight after the Nth outbox row of this process is on disk. No cleanup code runs. |
 | `--accept-code-change` | With `--resume`: continue although a `.py` file under `ragdemo/` changed since the run started. Without the flag such a resume is refused (exit 2). The new code hash is stored and the trace gets `code_change_accepted`. Meant for one case: a bug stopped the batch, it was fixed, and the rest should run on the fixed code. |
@@ -339,13 +340,13 @@ Files in `--dir`:
 
 | File | Content |
 | --- | --- |
-| `run.json` | Run id, provider, model, whether approval is required, and the inputs of the run: SHA-256 hashes of the corpus, the questions, the glossary and the code, plus the `ragdemo` and `langgraph` versions. Rewritten only when approval is added on resume or a code change is accepted. |
+| `run.json` | Run id, a random `instance` id, provider, model, whether approval is required, and the inputs of the run: SHA-256 hashes of the corpus, the questions, the glossary and the code, plus the `ragdemo` and `langgraph` versions. Signed with the approval key (`key_id`, `mac`); `previous_mac` is the signature of the version it replaced. Rewritten only when a code change is accepted. |
 | `.lock` | Lock file. Every command that writes into the folder (`run`, and `ask --dir`) holds an exclusive `flock` on it while it runs. The kernel drops the lock when the process ends, however it ends, so there is no stale lock to clean up. Works on local disks on Linux and macOS, not across machines on a network share. |
 | `index.sqlite` | Chunks and their vectors. Rebuilt at every start, in a scratch file that replaces the old one in one step. |
 | `checkpoints.sqlite` | LangGraph checkpoints, one thread per question. |
 | `trace.jsonl` | Append-only event trace (below). |
 | `outbox.jsonl` | One row per answered or refused question that was not rejected: `key`, `id`, `status`, `answer`, `citations`. Each row is fsynced. |
-| `decisions.jsonl` | Approval decisions, one row each: `key`, `qid`, `payload_sha256`, `decision` (`approved` or `rejected`). Each row is fsynced. Only there once a decision has been made. |
+| `decisions.jsonl` | Signed approval records: a `shown` record once a waiting write has been printed, and a `decision` record (`approved` or `rejected`) for each decision. Each has `seq`, `prev` (the signature of the record before), `key`, `qid`, `payload_sha256`, who and when (`shown_by` and `shown_at`, or `decided_by` and `decided_at`: the OS user and UTC), `key_id` and `mac`. Each row is fsynced. Only there once a write has waited for approval. |
 
 `key` is the idempotency key: a hash of the run id and the question id. Before
 appending, the outbox node looks the key up in the file; if it is there, the
@@ -366,12 +367,44 @@ rest of it read as the status or the answer.
 A decision is appended to `decisions.jsonl` with `payload_sha256`, a SHA-256 of
 exactly those fields plus the question id and the key, before the outbox node
 is resumed. The node writes only if the file holds an approval for the content
-it is about to write. If the answer has changed since it was shown, the old
+it is about to write. An approval counts only for content that a `shown`
+record, written after the `waiting` line was printed, says an earlier command
+showed; so a blanket `--approve` cannot cover a write nobody saw. If the answer has changed since it was shown, the old
 decision does not apply and the write waits again. The first decision about a
 given content is final: a named `--reject` after an approval, or the other way
 round, is refused with exit 2. A rejection that arrives for a row already on
 disk (the process died between the append and the checkpoint) does not remove
 the row; the trace gets `rejection_too_late`.
+
+**The approval key and the run head.** The trace shows every waiting write's
+key and content, so a decision anyone could compute from them would let anyone
+who can write to the run folder approve a write. So `run.json` and every
+record in `decisions.jsonl` carry an HMAC-SHA256 made with a key kept outside
+the run folder: `~/.ragdemo/approval.key`, or the file named in
+`RAGDEMO_APPROVAL_KEY_FILE`. The first batch run creates it (32 random bytes,
+mode 0600, in a folder with mode 0700). A key that is a symlink, belongs to
+another user, can be read or written by group or others, or lies inside the
+run folder is refused with exit 2.
+
+A signature does not show that a file is the latest one. So the records are
+chained (each signature covers the record's number and the signature of the
+record before it), and every run keeps a head next to the key, in
+`~/.ragdemo/runs/<instance>.json`: the signature of the `run.json` the run
+saved last, how many decision records it has written and the signature of the
+last one. A resume stops with exit 5 when `run.json` or a record does not
+verify, the chain is broken, or the files do not end where the head says.
+Every update writes the run folder first and the head second, so a crash in
+between leaves the head one step behind; that one step is accepted and the
+head is brought up to date.
+
+What this protects: someone who can write to the run folder but cannot read
+the key file cannot approve a write, turn approval off, drop a rejection, or
+put back an older `run.json` or `decisions.jsonl`, without the resume stopping
+with exit 5. What it does not: whoever can read the key file can approve
+anything. A run is tied to the machine that holds its key and head: it cannot
+be resumed elsewhere (exit 2), and a copy of a run folder is refused once the
+original has gone on. Deleting a run folder, or its head, is not prevented,
+but nothing is written without an approval either way.
 
 **Damage is reported, not guessed at.** `trace.jsonl`, `outbox.jsonl` and
 `decisions.jsonl` only grow by one line at a time, so a crash can leave at most
@@ -392,10 +425,10 @@ Exit codes:
 | --- | --- |
 | 0 | Every question is in the outbox or was rejected. |
 | 1 | The run finished but at least one question failed (both providers gave up, or an append to the outbox or the decisions file failed). `--resume` retries those. |
-| 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, or `--provider` differs from the stored one; a decision that contradicts an earlier one. |
+| 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version). |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
-| 5 | Damaged run: `run.json` that is not valid JSON, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record, an altered checkpoint, or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
+| 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint, or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
 | 70 | The crash asked for with `--crash-after-write`. |
 
 ### `faults`
@@ -443,7 +476,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation. |
 | `repair` | `qid`, `step`, `provider`, `attempt` | The model was asked to fix its output (attempt 1 or 2). |
 | `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, a quote from a flagged paragraph, answer text that is not one of the quotes, or a quote the answer does not use. |
-| `approval_required` | `qid`, `step`, `key`, `question`, `status`, `answer`, `citations` | The outbox write is waiting for a decision. The event carries the content shown to the reviewer, which is what would be written. |
+| `approval_required` | `qid`, `step`, `key`, `question`, `status`, `answer`, `citations` | The outbox write is waiting for a decision: written when it pauses, and again by each resume that leaves it waiting. The event carries the content shown to the reviewer, which is what would be written. |
 | `approval_granted` | `qid`, `step`, `key` | The paused write was approved, and the approval in `decisions.jsonl` matches the content. |
 | `approval_rejected` | `qid`, `step`, `key`, `reason` | The paused write was rejected. No row is written and the question is finished. |
 | `rejection_too_late` | `qid`, `key` | A rejection came for a row that was already in the outbox. The row stays. |
@@ -554,8 +587,13 @@ tests/              pytest suite; writes only under pytest's temp folders
   uses the same words, a word that mixes scripts for a reason ("µs"), and
   words in other languages with marks inside them (Hindi or Thai vowel signs,
   the Japanese length mark).
-- Approval records what was decided about which content. It does not record
-  who decided or when.
+- Approval is as safe as the key file. Whoever can read it can sign
+  approvals, and `decided_by` is the OS user that ran the command, not an
+  authenticated person. A run can only be resumed on the machine that holds
+  its key and head. Deleting a run folder or a head is not prevented. A crash
+  can leave the head one record behind, so the record written just before a
+  crash can be removed unnoticed; that record was never acted on, so removing
+  it can only make a write wait again.
 - The strict checkpoint loader stops a checkpoint from running code. Someone
   who can write to the run folder can still edit plain values in a
   checkpoint, the trace or the outbox.

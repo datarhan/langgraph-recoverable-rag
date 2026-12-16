@@ -1,10 +1,11 @@
-"""Approval decisions are signed with a key that lives outside the run folder.
+"""Approval decisions, and run.json, are signed with a key that lives outside the run folder.
 
 The trace shows every waiting write's key and content, so anybody who can write to the run
 folder could compute an unsigned decision for it (the review did, with forge_approvals.py).
 These tests forge decisions in the ways open to such a person and check that none of them
 releases a write, that --approve still works and records who decided and when, and that a
-key file others could read, swap or plant is refused before anything is written.
+key file others could read, swap or plant is refused before anything is written. The chain
+of records, the run head and the signature of run.json are in test_run_head.py.
 """
 import hashlib
 import json
@@ -16,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, read_jsonl
+from dataclasses import replace
+
+from conftest import REPO, new_signed_run, read_jsonl
 from ragdemo.approval_key import KEY_FILE_ENV, ApprovalKeyError, key_id, load_key
 from ragdemo.decisions import Decisions, os_user, sign
 from ragdemo.errors import DamagedRun
@@ -56,14 +59,18 @@ def forge_unsigned_approvals(folder):
 
 
 def signed_approvals(folder, key: bytes, claimed_key_id: str):
-    """Records in the exact format ragdemo writes, signed with `key`."""
-    run_id = json.loads((folder / "run.json").read_text())["run_id"]
+    """Records in the exact format ragdemo writes, chained on to the file, signed with `key`."""
+    stored = json.loads((folder / "run.json").read_text())
+    existing = read_jsonl(folder / "decisions.jsonl")
+    seq, prev = len(existing), existing[-1]["mac"] if existing else ""
     with open(folder / "decisions.jsonl", "a") as out:
         for payload in waiting_payloads(folder):
-            record = {"v": 2, "kind": "decision", "run_id": run_id, "qid": payload["qid"], "key": payload["key"],
+            seq += 1
+            record = {"v": 2, "seq": seq, "prev": prev, "kind": "decision", "run_id": stored["run_id"],
+                      "instance": stored["instance"], "qid": payload["qid"], "key": payload["key"],
                       "payload_sha256": digest(payload), "decision": "approved",
                       "decided_at": "2026-12-16T09:30:00Z", "decided_by": os_user(), "key_id": claimed_key_id}
-            record["mac"] = sign(key, record)
+            record["mac"] = prev = sign(key, record)
             out.write(json.dumps(record) + "\n")
 
 
@@ -121,11 +128,25 @@ def test_an_edited_decision_releases_nothing(cli, paused, field, value):
 
 
 def test_a_decision_from_another_run_releases_nothing(tmp_path):
-    decisions = Decisions(tmp_path / "decisions.jsonl", "run-a")
+    run_a = new_signed_run(tmp_path, "run-a")
+    decisions = Decisions(tmp_path / "decisions.jsonl", run_a)
     decisions.record_shown("k", "q01", "sha")
     decisions.record("k", "q01", "approved", "sha")
     with pytest.raises(DamagedRun, match=r"belongs to another run \(run-a\)"):
-        Decisions(tmp_path / "decisions.jsonl", "run-b")
+        Decisions(tmp_path / "decisions.jsonl", replace(run_a, run_id="run-b"))
+
+
+def test_decisions_copied_from_another_run_with_the_same_inputs_release_nothing(cli, tmp_path):
+    """Two runs of the same batch share run_id, so their write keys and content hashes are the
+    same. The records of one are still refused in the other: each names its run's instance."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    for folder in (first, second):
+        assert cli("run", "--dir", folder, "--require-approval").returncode == PAUSED
+    assert cli("run", "--dir", first, "--resume", "--approve").returncode == OK
+    (second / "decisions.jsonl").write_bytes((first / "decisions.jsonl").read_bytes())
+    proc = cli("run", "--dir", second, "--resume", "--approve")
+    assert proc.returncode == DAMAGED and "belongs to another run started with the same inputs" in proc.stderr
+    assert rows(second) == []
 
 
 def test_approve_still_works_and_every_decision_says_who_and_when(cli, paused):
@@ -220,11 +241,22 @@ def test_a_key_owned_by_another_user_is_refused(tmp_path, monkeypatch):
         load_key(tmp_path / "run", create=False)
 
 
-def test_plain_runs_never_need_a_key(cli, monkeypatch, tmp_path):
+def test_a_plain_run_is_signed_too(cli, monkeypatch, tmp_path):
+    """require_approval is in run.json, so every run.json is signed, approval or not."""
     monkeypatch.setenv(KEY_FILE_ENV, str(tmp_path / "keys" / "approval.key"))
     assert cli("run", "--dir", tmp_path / "run", "--crash-after-write", "5").returncode == 70
+    stored = json.loads((tmp_path / "run" / "run.json").read_text())
+    key = load_key(tmp_path / "run", create=False)
+    assert stored["key_id"] == key_id(key) and stored["require_approval"] is False
+    assert (tmp_path / "keys" / "runs" / f"{stored['instance']}.json").exists()
     assert cli("run", "--dir", tmp_path / "run", "--resume").returncode == OK
-    assert not (tmp_path / "keys").exists()
+
+
+def test_a_plain_run_checks_the_key_before_it_starts(cli, monkeypatch, tmp_path):
+    monkeypatch.setenv(KEY_FILE_ENV, str(make_key(tmp_path / "keys", mode=0o644)))
+    proc = cli("run", "--dir", tmp_path / "run")
+    assert proc.returncode == USAGE and "chmod 600" in proc.stderr
+    assert not (tmp_path / "run" / "run.json").exists()
 
 
 def test_the_default_key_is_made_in_the_home_folder_with_private_modes(tmp_path):

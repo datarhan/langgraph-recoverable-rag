@@ -8,13 +8,17 @@ S3 approved, row on disk, checkpoint lost             finish, 1 row     finish, 
 S4 approved and finished                              nothing           nothing           refused (id) / nothing (all)
 S5 rejected, node not finished (crash)                finish, no write  refused, no write finish, no write
 S6 rejected and finished                              nothing           refused (id) / nothing (all)   nothing
-S7 delivered before approval was required             finish, 1 row     finish, 1 row     too late, row stays
 S8 decision on record is about other content          still waiting     write (new decision)   no write (new decision)
 S9 approved, append wrote half a line and failed      write (retry), file whole           as S2
 
+(There was an S7, a row delivered before approval was required. It cannot happen any more:
+approval is fixed when the run starts, and a resume that asks for it is refused,
+test_run_recovery.py.)
+
 A decision is one signed line of decisions.jsonl: the write's key, a hash of exactly what
 the reviewer was shown, "approved" or "rejected", who and when, and an HMAC made with the
-approval key (test_approval_key.py covers the signature). That file is the only authority.
+approval key (test_approval_key.py covers the signature, test_run_head.py the chain of
+records). That file is the only authority.
 
 "refused" for a named id is exit 2 before anything is done; for the all form the write is
 left untouched and reported. The first recorded decision is final.
@@ -27,11 +31,10 @@ import sys
 
 import pytest
 
-from conftest import REPO, read_jsonl
+from conftest import REPO, new_signed_run, read_jsonl, signed_run_of
 from ragdemo import jsonl
 from ragdemo import outbox as outbox_module
 from ragdemo import runner
-from ragdemo.approval_key import load_key
 from ragdemo.decisions import Decisions, payload_hash, sign
 from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.evaluate import load_questions
@@ -90,22 +93,23 @@ def shown(folder, qid="q01"):
 
 
 def recorded(folder, qid="q01"):
-    return Decisions(folder / "decisions.jsonl", run_id_of(folder)).get(key_of(folder, qid),
-                                                                        payload_hash(shown(folder, qid)))
+    return Decisions(folder / "decisions.jsonl", signed_run_of(folder)).get(key_of(folder, qid),
+                                                                            payload_hash(shown(folder, qid)))
 
 
 def record(folder, decision, **changed):
     """The state a crash leaves right after a decision reached the disk and before the node ran.
     `changed` alters the payload the decision is about (as if that content had been shown)."""
     payload = {**shown(folder), **changed}
-    decisions = Decisions(folder / "decisions.jsonl", run_id_of(folder))
+    decisions = Decisions(folder / "decisions.jsonl", signed_run_of(folder))
     decisions.record_shown(key_of(folder), "q01", payload_hash(payload))
     decisions.record(key_of(folder), "q01", decision, payload_hash(payload))
 
 
 @pytest.fixture
 def s0(tmp_path):
-    assert run(tmp_path, max_steps=4)[0] == 4  # q01 stopped in front of its outbox node, never shown
+    # q01 stopped in front of its outbox node, never shown
+    assert run(tmp_path, max_steps=4, require_approval=True)[0] == 4
     return tmp_path
 
 
@@ -158,18 +162,11 @@ def s6(s1):
     return s1
 
 
-@pytest.fixture
-def s7(tmp_path):
-    crash_after_first_write(tmp_path)  # no approval was asked for
-    assert read_jsonl(tmp_path / "outbox.jsonl")[0]["id"] == "q01"
-    return tmp_path
-
-
 # --- S0 ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("command", [PLAIN, APPROVE_ID, APPROVE_ALL, REJECT_ID, REJECT_ALL], ids=str)
 def test_s0_a_write_nobody_has_been_shown_is_paused_whatever_the_command_says(s0, command):
-    code, lines = resume(s0, require_approval=True, **command)
+    code, lines = resume(s0, **command)
     assert code == PAUSED and rows(s0) == []
     assert names(s0).count("approval_required") == 1 and "approval_rejected" not in names(s0)
     assert 'waiting q01 "How long does the free trial last?" answered [free-trial] The free trial lasts 14 days.' in lines
@@ -227,22 +224,20 @@ def test_s2_the_approved_write_is_retried_once(state, command, request):
     assert rows(folder).count("q01") == 1 and names(folder).count("write") == 1
 
 
-# --- S3 and S7: the row is already on disk ----------------------------------------------------
+# --- S3: the row is already on disk ------------------------------------------------------------
 
-@pytest.mark.parametrize("state", ["s3", "s7"])
 @pytest.mark.parametrize("command", [PLAIN, APPROVE_ID, APPROVE_ALL], ids=str)
-def test_delivered_row_is_finished_without_a_second_write(state, command, request):
-    folder = request.getfixturevalue(state)
-    resume(folder, require_approval=True, **command)
+def test_delivered_row_is_finished_without_a_second_write(s3, command):
+    folder = s3
+    resume(folder, **command)
     assert rows(folder).count("q01") == 1
     assert names(folder)[-2:] == ["write_skipped", "step_done"]
 
 
-@pytest.mark.parametrize("state", ["s3", "s7"])
 @pytest.mark.parametrize("command", [REJECT_ID, REJECT_ALL], ids=str)
-def test_rejecting_a_row_that_was_already_delivered_is_reported_as_too_late(state, command, request):
-    folder = request.getfixturevalue(state)
-    code, lines = resume(folder, require_approval=True, **command)
+def test_rejecting_a_row_that_was_already_delivered_is_reported_as_too_late(s3, command):
+    folder = s3
+    code, lines = resume(folder, **command)
     assert rows(folder).count("q01") == 1  # it cannot be taken back, and the trace must not say it was
     assert "approval_rejected" not in names(folder)
     assert "rejection_too_late" in names(folder) and names(folder)[-1] == "step_done"
@@ -327,7 +322,8 @@ def test_node_refuses_an_approval_recorded_for_other_content(s1):
 
     record(s1, "approved", citations=["plans-and-pricing"])
     run_id = json.loads((s1 / "run.json").read_text())["run_id"]
-    deps = build_deps(s1, ScriptedProvider(), run_id=run_id, require_approval=True)
+    deps = build_deps(s1, ScriptedProvider(), run_id=run_id, require_approval=True,
+                      decisions=Decisions(s1 / "decisions.jsonl", signed_run_of(s1)))
     with open_checkpoints(s1 / "checkpoints.sqlite") as checkpoints:
         graph = build_graph(deps, checkpoints.saver)
         with pytest.raises(ApprovalMissing):
@@ -429,8 +425,9 @@ def test_unknown_decision_value_in_the_file_is_damage_not_an_approval(s1):
     not read as an approval."""
     record(s1, "rejected", answer="another answer")  # one genuine signed record in the file
     genuine = read_jsonl(s1 / "decisions.jsonl")[-1]
-    maybe = {**genuine, "payload_sha256": payload_hash(shown(s1)), "decision": "maybe"}
-    maybe["mac"] = sign(load_key(s1, create=False), maybe)
+    maybe = {**genuine, "seq": genuine["seq"] + 1, "prev": genuine["mac"], "payload_sha256": payload_hash(shown(s1)),
+             "decision": "maybe"}
+    maybe["mac"] = sign(signed_run_of(s1).key, maybe)
     with open(s1 / "decisions.jsonl", "a") as f:
         f.write(json.dumps(maybe) + "\n")
     with pytest.raises(DamagedRun, match=r"decisions.jsonl record \d+ holds no valid decision"):
@@ -480,14 +477,15 @@ def test_decision_is_on_disk_before_the_write_it_allows(s1, monkeypatch):
 
 
 def test_first_recorded_decision_wins(tmp_path):
-    decisions = Decisions(tmp_path / "decisions.jsonl", "run-test")
+    run = new_signed_run(tmp_path)
+    decisions = Decisions(tmp_path / "decisions.jsonl", run)
     decisions.record_shown("k", "q01", "sha-a")
     decisions.record("k", "q01", "approved", "sha-a")
     with pytest.raises(ValueError):
         decisions.record("k", "q01", "rejected", "sha-a")
     with pytest.raises(ValueError):
         decisions.record("k2", "q02", "maybe", "sha-b")
-    reloaded = Decisions(tmp_path / "decisions.jsonl", "run-test")
+    reloaded = Decisions(tmp_path / "decisions.jsonl", run)
     assert reloaded.get("k", "sha-a") == "approved" and reloaded.get("k", "sha-other") is None
 
 

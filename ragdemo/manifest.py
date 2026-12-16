@@ -13,19 +13,46 @@ and compared when it is resumed.
   batch, the bug was fixed, and the rest should run on the fixed code.
 - provider and model: stored with the run. A different `--provider` on resume
   is refused; none given means the stored one.
+- require_approval: fixed when the run starts. `--require-approval` on the resume
+  of a run started without it is refused: rows may already have gone out
+  unapproved. Start a new run with the flag instead.
+
+run.json is signed: `mac` is an HMAC-SHA256 over the rest of the file (JSON with
+sorted keys), made with the approval key (approval_key.py). Someone who can write
+to the run folder but cannot read the key cannot set require_approval to false, or
+change anything else, without the resume refusing the file (exit 5). A run.json
+without a signature, written before runs were signed, is not resumed (exit 2).
+Each saved version names the one before it in `previous_mac`, and the run's head,
+next to the key, names the version saved last, so an older signed copy put back
+is refused as well (runhead.py).
 """
 import hashlib
+import hmac
 import json
 import os
+import re
+import secrets
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import ragdemo
+from ragdemo.approval_key import KEY_FILE_ENV, ApprovalKeyError, key_id
 from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.paths import CORPUS_DIR, GLOSSARY
+from ragdemo.runhead import RunHead, SignedRun
 
 DATA_INPUTS = ("corpus", "questions", "glossary")
 RUN_FILES = ("decisions.jsonl", "outbox.jsonl", "checkpoints.sqlite")
+FIELDS = frozenset({"run_id", "instance", "provider", "model", "require_approval", "inputs", "versions",
+                    "key_id", "previous_mac", "mac"})
+_MAC = re.compile(r"[0-9a-f]{64}")
+
+
+def sign(key: bytes, stored: dict) -> str:
+    """HMAC-SHA256 over every field but `mac`, as JSON with sorted keys."""
+    body = {name: value for name, value in stored.items() if name != "mac"}
+    return hmac.new(key, b"ragdemo run.json\n" + json.dumps(body, sort_keys=True, separators=(",", ":")).encode(),
+                    hashlib.sha256).hexdigest()
 
 
 def _digest(parts) -> str:
@@ -62,7 +89,7 @@ def _versions() -> dict:
 
 
 def create(folder: Path, questions: list[dict], provider_name: str, model: str | None,
-           require_approval: bool) -> dict:
+           require_approval: bool, key: bytes, key_path: Path) -> tuple[dict, SignedRun]:
     path = Path(folder) / "run.json"
     if path.exists():
         raise UsageError(f"{folder} already holds a run; use --resume or another --dir")
@@ -73,19 +100,21 @@ def create(folder: Path, questions: list[dict], provider_name: str, model: str |
         raise UsageError(f"{folder} has no run.json but holds files of an earlier run "
                          f"({', '.join(leftovers)}); use an empty --dir")
     # Derived from the inputs, not random: the same batch gets the same keys and the
-    # committed fault trace stays identical from run to run.
+    # committed fault trace stays identical from run to run. `instance` is random: it tells
+    # this run apart from another one started with the same inputs.
     digest = hashlib.sha256(json.dumps([provider_name, questions], sort_keys=True).encode())
-    stored = {"run_id": f"run-{digest.hexdigest()[:10]}", "provider": provider_name, "model": model,
-              "require_approval": require_approval, "inputs": input_hashes(questions),
-              "versions": _versions()}
-    save(folder, stored)
-    return stored
+    stored = {"run_id": f"run-{digest.hexdigest()[:10]}", "instance": secrets.token_hex(16),
+              "provider": provider_name, "model": model, "require_approval": require_approval,
+              "inputs": input_hashes(questions), "versions": _versions(), "key_id": key_id(key),
+              "previous_mac": None}
+    stored["mac"] = sign(key, stored)
+    head = RunHead.create(key_path, stored, folder)  # first: a run.json on disk always has its head
+    _write(folder, stored)
+    return stored, SignedRun(stored["run_id"], stored["instance"], key, Path(key_path), head)
 
 
-def load_for_resume(folder: Path, questions: list[dict], provider_name: str | None,
-                    accept_code_change: bool) -> tuple[dict, dict | None]:
-    """Return (stored manifest, accepted code change or None). Raises UsageError on a mismatch.
-    Writes nothing: the caller saves the manifest once it holds the trace."""
+def read(folder: Path) -> dict:
+    """run.json as it is on disk, before any check of its signature. Writes nothing."""
     path = Path(folder) / "run.json"
     if not path.exists():
         raise UsageError(f"--resume: no run found in {folder}")
@@ -96,9 +125,35 @@ def load_for_resume(folder: Path, questions: list[dict], provider_name: str | No
                          "file by hand, or start a new run in another --dir.") from error
     if not isinstance(stored, dict):
         raise DamagedRun(f"{path} does not hold a run description. Nothing was changed.")
-    if "inputs" not in stored:
-        raise UsageError(f"{path} does not record its inputs (it was written by an older version), so "
-                         "--resume cannot check them; start a new run in another --dir")
+    if "mac" not in stored:
+        raise UsageError(f"{path} is not signed: it was written by a version of ragdemo from before runs "
+                         "were signed, or by hand. It cannot be checked, so the run is not resumed; start "
+                         "a new run in another --dir")
+    return stored
+
+
+def verify(folder: Path, stored: dict, key: bytes, key_path: Path) -> SignedRun:
+    """Check the signature of run.json and that it is the version the run's head names.
+    Writes nothing; a head one version behind is marked for repair (runhead.py)."""
+    path = Path(folder) / "run.json"
+    if stored.get("key_id") != key_id(key):
+        raise ApprovalKeyError(f"{path} was signed with another approval key (id {stored.get('key_id')}), not "
+                               f"the key at {key_path} (id {key_id(key)}). Set {KEY_FILE_ENV} to the key "
+                               "file this run was started with")
+    mac = stored["mac"]
+    if not isinstance(mac, str) or not _MAC.fullmatch(mac) or not hmac.compare_digest(mac, sign(key, stored)):
+        raise DamagedRun(f"{path} does not carry a valid signature: it was changed after ragdemo wrote it. "
+                         "Nothing was changed; start a new run in another --dir.")
+    if set(stored) != FIELDS:
+        raise DamagedRun(f"{path} is not a run description of this version of ragdemo. Nothing was changed.")
+    head = RunHead.load(key_path, stored, path)
+    return SignedRun(stored["run_id"], stored["instance"], key, Path(key_path), head)
+
+
+def check_inputs(stored: dict, questions: list[dict], provider_name: str | None,
+                 accept_code_change: bool) -> dict | None:
+    """Return the accepted code change or None. Raises UsageError on a mismatch. Writes
+    nothing: the caller saves run.json once it holds the trace."""
     if provider_name is not None and provider_name != stored["provider"]:
         raise UsageError(f"this run was started with --provider {stored['provider']}; --provider "
                          f"{provider_name} on --resume is refused. Leave the flag out, or start a new run")
@@ -114,13 +169,27 @@ def load_for_resume(folder: Path, questions: list[dict], provider_name: str | No
                              "finish the run on the current code, add --accept-code-change")
         accepted = {"was": stored["inputs"]["code"][:12], "now": now["code"][:12]}
         stored["inputs"]["code"], stored["versions"] = now["code"], _versions()
-    return stored, accepted
+    return accepted
 
 
-def save(folder: Path, stored: dict) -> None:
+def save(folder: Path, stored: dict, run: SignedRun) -> dict:
+    """Sign and write a new version of run.json, then move the head to it. A crash in between
+    leaves the head one version behind, which the next resume accepts and repairs."""
+    new = {name: value for name, value in stored.items() if name != "mac"}
+    new["previous_mac"] = stored["mac"]
+    new["mac"] = sign(run.key, new)
+    _write(folder, new)
+    run.head.set_run_json(new["mac"])
+    return new
+
+
+def _write(folder: Path, stored: dict) -> None:
     """Write run.json in one step, so a crash cannot leave half a file."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     scratch = folder / f"run.json.writing-{os.getpid()}"
-    scratch.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
+    with open(scratch, "w", encoding="utf-8") as out:
+        out.write(json.dumps(stored, indent=2) + "\n")
+        out.flush()
+        os.fsync(out.fileno())
     os.replace(scratch, folder / "run.json")

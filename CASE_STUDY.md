@@ -213,8 +213,9 @@ Each row is exercised by a test in `tests/` that runs the real code path.
 | A planted instruction quoted back as the answer | Passage screen: a paragraph that matches one of five instruction wordings (read after Unicode normalization), or holds a hidden character, a modifier letter inside a word or a word of mixed scripts, is flagged, and the code check refuses any quote from it | On `inj01` the trace shows `passage_flagged` for the planted paragraph with the rules it matched; the answer quotes another section of the same page |
 | Model cites something it did not read, or cites one thing and says another | Code check: every quote must be a whole sentence of a retrieved chunk, and the answer must be made of exactly those quotes, each one used | Test providers invent a citation, keep real quotes but change the answer, quote a single word, and add a quote the answer does not use; each time the verifier emits `citation_rejected` and refuses |
 | Runaway steps or cost | Caps checked before every step and every provider call | `--max-steps 10` exits 4 after 10 steps with `budget_exceeded`; `--resume` continues |
-| Unreviewed write | LangGraph `interrupt()` before the write; the requirement is stored with the run and can be added on resume but never removed | `--require-approval` exits 3 with an empty outbox; `--resume` alone pauses again; `--resume --approve` writes 30 rows without rerunning any model step |
+| Unreviewed write | LangGraph `interrupt()` before the write. The requirement is fixed when the run starts and stored in the signed `run.json`. A blanket `--approve` covers only writes that an earlier command printed | `--require-approval` exits 3 with an empty outbox; `--resume` alone pauses again; `--resume --approve` writes 30 rows without rerunning any model step. A process killed at the pause before a write was printed leaves that write waiting, not approved |
 | An approval that lets through something other than what was reviewed | The pause shows the question, status, answer and citations. The decision goes to `decisions.jsonl` with a SHA-256 of that content before the node resumes, and the node writes only on an approval of exactly the content it holds. The first decision is final | `--approve q01 q02 --reject q03` writes two rows and never the third; an approval recorded for other content does not release the write; a contradicting decision exits 2 |
+| Someone who can write to the run folder forges an approval, turns approval off or puts back older files | `run.json` and every decision record are signed (HMAC-SHA256) with a key kept outside the folder. The records are chained, and a head next to the key names the `run.json` saved last and the last record | Forged, edited, reordered or removed records, `require_approval` set to false and an older `run.json` put back all stop the resume with exit 5 and change nothing. A crash between a file and its head is accepted and repaired |
 
 Two details worth pointing at:
 
@@ -264,8 +265,10 @@ has no idea it is being tested.
   writer per run folder; the lock that enforces it is `flock`, which holds on
   a local disk and not across machines.
 - **Tampering with the run folder.** The strict loader stops a checkpoint
-  from running code. Someone who can write to the folder can still edit plain
-  values in a checkpoint, the trace or the outbox.
+  from running code, and `run.json` and the approval records are signed with a
+  key kept outside the folder. Someone who can write to the folder can still
+  edit plain values in a checkpoint, the trace or the outbox, and whoever can
+  read the key file can approve.
 - **Durability beyond a process crash.** `os._exit` is a real hard exit, but
   the disk survives it. Outbox and decision rows are fsynced; the trace is
   flushed, not fsynced. Power loss is not tested.
@@ -285,8 +288,9 @@ has no idea it is being tested.
   duplicate check and the insert are one atomic operation, and a separate
   sender that delivers rows and marks them sent.
 - Caps that are stored with the run and enforced across restarts, per tenant.
-- Approvals with identity: who approved and when. The demo records what was
-  decided and a hash of the content shown, nothing about the person.
+- Approvals with identity. The demo signs every decision with one local key
+  and records the OS user and the time; production would tie each approval
+  to an authenticated person and keep the signing key in a secrets manager.
 - Timestamps, durations and token counts in the trace, shipped to a tracing
   backend with alerts on retry, fallback and refusal rates.
 - Treating retrieved text as tainted end to end: provenance on every tool

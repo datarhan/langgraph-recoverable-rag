@@ -112,13 +112,33 @@ def test_provider_given_on_resume_is_refused_when_it_differs(cli, tmp_path):
     assert cli("run", "--dir", tmp_path, "--resume", "--provider", "scripted").returncode == 0
 
 
-def test_run_started_before_inputs_were_recorded_is_refused(cli, tmp_path):
+def test_run_json_written_before_runs_were_signed_is_refused(cli, tmp_path):
+    """An older version wrote run.json without a signature: it cannot be checked, so it is
+    not resumed, and nothing is changed."""
     assert cli("run", "--dir", tmp_path, "--max-steps", "10").returncode == 4
     stored = json.loads((tmp_path / "run.json").read_text())
-    del stored["inputs"]
+    for name in ("instance", "key_id", "previous_mac", "mac"):
+        del stored[name]
+    (tmp_path / "run.json").write_text(json.dumps(stored))
+    before = (tmp_path / "trace.jsonl").read_bytes()
+    proc = cli("run", "--dir", tmp_path, "--resume")
+    assert proc.returncode == 2 and "is not signed" in proc.stderr and "start a new run" in proc.stderr
+    assert (tmp_path / "trace.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("edit", ["drop_inputs", "change_corpus_hash", "change_provider"])
+def test_an_edited_run_json_is_refused(cli, tmp_path, edit):
+    assert cli("run", "--dir", tmp_path, "--max-steps", "10").returncode == 4
+    stored = json.loads((tmp_path / "run.json").read_text())
+    if edit == "drop_inputs":
+        del stored["inputs"]
+    elif edit == "change_corpus_hash":
+        stored["inputs"]["corpus"] = "0" * SHA256_HEX
+    else:
+        stored["provider"] = "gullible"
     (tmp_path / "run.json").write_text(json.dumps(stored))
     proc = cli("run", "--dir", tmp_path, "--resume")
-    assert proc.returncode == 2 and "does not record its inputs" in proc.stderr
+    assert proc.returncode == 5 and "does not carry a valid signature" in proc.stderr
 
 
 def test_accept_code_change_without_resume_is_a_usage_error(cli, tmp_path):

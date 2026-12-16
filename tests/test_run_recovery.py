@@ -163,14 +163,14 @@ def test_question_fails_when_both_providers_are_down_and_resume_retries_it(tmp_p
     assert len(set(outbox_keys(tmp_path))) == 30
 
 
-def test_require_approval_added_on_resume_is_honoured_and_sticks(cli, tmp_path):
-    """A stricter flag on --resume must not be dropped because the run began without it."""
+def test_require_approval_cannot_be_added_on_resume(cli, tmp_path):
+    """Rows may already have gone out without approval, so the flag is fixed at the start
+    (run.json is signed). The resume is refused and changes nothing; a new run takes it."""
     assert cli("run", "--dir", tmp_path, "--max-steps", "7").returncode == 4  # q01 done, q02 mid-way
-    assert len(outbox_keys(tmp_path)) == 1
-    paused = cli("run", "--dir", tmp_path, "--resume", "--require-approval")
-    assert paused.returncode == 3
-    assert len(outbox_keys(tmp_path)) == 1  # nothing new was written
-    assert json.loads((tmp_path / "run.json").read_text())["require_approval"] is True
-    assert cli("run", "--dir", tmp_path, "--resume").returncode == 3  # stored, so it sticks
-    assert cli("run", "--dir", tmp_path, "--resume", "--approve").returncode == 0
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir() if path.is_file()}
+    refused = cli("run", "--dir", tmp_path, "--resume", "--require-approval")
+    assert refused.returncode == 2 and "start a new run with --require-approval" in refused.stderr
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir() if path.is_file()} == before
+    assert json.loads((tmp_path / "run.json").read_text())["require_approval"] is False
+    assert cli("run", "--dir", tmp_path, "--resume").returncode == 0
     assert len(set(outbox_keys(tmp_path))) == 30

@@ -14,8 +14,9 @@ import sys
 
 import pytest
 
-from conftest import REPO, read_jsonl
-from ragdemo.decisions import Decisions
+from conftest import REPO, new_signed_run, read_jsonl
+from ragdemo.approval_key import key_id
+from ragdemo.decisions import VERSION, Decisions, os_user, sign
 from ragdemo.errors import DamagedRun
 
 PAUSED, OK = 3, 0
@@ -115,29 +116,33 @@ def test_every_approval_on_record_follows_a_record_that_its_content_was_shown(cl
 
 
 def test_an_approval_cannot_be_recorded_for_content_that_was_never_shown(tmp_path):
-    decisions = Decisions(tmp_path / "decisions.jsonl", "run-test")
+    run = new_signed_run(tmp_path)
+    decisions = Decisions(tmp_path / "decisions.jsonl", run)
     with pytest.raises(ValueError, match="never shown"):
         decisions.record("k", "q01", "approved", "sha")
     decisions.record("k", "q01", "rejected", "sha")  # a rejection needs nothing shown
-    assert Decisions(tmp_path / "decisions.jsonl", "run-test").get("k", "sha") == "rejected"
+    assert Decisions(tmp_path / "decisions.jsonl", run).get("k", "sha") == "rejected"
 
 
 def test_shown_in_this_command_is_not_shown_before_it(tmp_path):
-    decisions = Decisions(tmp_path / "decisions.jsonl", "run-test")
+    run = new_signed_run(tmp_path)
+    decisions = Decisions(tmp_path / "decisions.jsonl", run)
     decisions.record_shown("k", "q01", "sha")
     assert not decisions.shown_before("k", "sha")
-    assert Decisions(tmp_path / "decisions.jsonl", "run-test").shown_before("k", "sha")
+    assert Decisions(tmp_path / "decisions.jsonl", run).shown_before("k", "sha")
 
 
 def test_a_signed_approval_with_no_shown_record_before_it_is_damage(tmp_path):
     """Only ragdemo, holding the key, writes these records, and it never writes an approval
-    first; one in the file means the file is not what ragdemo wrote."""
+    first; one in the file means the file is not what ragdemo wrote. (Swapping two records
+    is caught earlier, by the chain: see test_run_head.py.)"""
+    run = new_signed_run(tmp_path)
+    approval = {"v": VERSION, "seq": 1, "prev": "", "kind": "decision", "run_id": run.run_id,
+                "instance": run.instance, "qid": "q01", "key": "k", "payload_sha256": "sha",
+                "decision": "approved", "decided_at": "2026-12-16T09:30:00Z", "decided_by": os_user(),
+                "key_id": key_id(run.key)}
+    approval["mac"] = sign(run.key, approval)
     path = tmp_path / "decisions.jsonl"
-    decisions = Decisions(path, "run-test")
-    decisions.record_shown("k", "q01", "sha")
-    decisions.record("k", "q01", "approved", "sha")
-    shown, approval = path.read_text().splitlines()
-    path.write_text(approval + "\n" + shown + "\n")
+    path.write_text(json.dumps(approval) + "\n")
     with pytest.raises(DamagedRun, match="record 1 approves content that no earlier record says was shown"):
-        Decisions(path, "run-test")
-    assert json.loads(approval)["decision"] == "approved"
+        Decisions(path, run)

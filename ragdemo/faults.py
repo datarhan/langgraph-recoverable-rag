@@ -60,7 +60,12 @@ class FaultyProvider:
 def run_faults(out: Path, questions: list[dict]) -> int:
     """Run the batch with FAULT_PLAN in a temporary folder and copy its trace to `out`."""
     with tempfile.TemporaryDirectory(prefix="ragdemo-faults-") as workdir:
-        code = run_batch(Path(workdir), questions, wrap_provider=FaultyProvider)
+        # A key of its own, next to the throwaway run, so the demonstration leaves nothing in
+        # the user's key folder: no key and no run head.
+        keys = Path(workdir) / "keys"
+        keys.mkdir(mode=0o700)
+        code = run_batch(Path(workdir) / "run", questions, wrap_provider=FaultyProvider,
+                         key_path=keys / "approval.key")
         Path(out).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path(workdir) / "trace.jsonl", out)
+        shutil.copyfile(Path(workdir) / "run" / "trace.jsonl", out)
     return code

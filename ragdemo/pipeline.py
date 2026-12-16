@@ -24,7 +24,7 @@ def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None,
     workdir.mkdir(parents=True, exist_ok=True)
     tracer = tracer if tracer is not None else MemoryTracer()
     budget = budget if budget is not None else Budget()
-    decisions = decisions if decisions is not None else Decisions(workdir / "decisions.jsonl", run_id)
+    decisions = decisions if decisions is not None else Decisions(workdir / "decisions.jsonl", None)
     decisions.repair()
     build_index(workdir / "index.sqlite", load_chunks(CORPUS_DIR), degrade=degrade)
     outbox = Outbox(workdir / "outbox.jsonl", tracer, crash_after=crash_after)
