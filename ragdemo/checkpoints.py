@@ -11,6 +11,10 @@ LangGraph's own fixed list of safe types (its Interrupt and Command records, dat
 UUIDs and the like) is rebuilt, and nothing is added to it. Pickle and the older
 JSON constructor format stay off, which is the library default.
 
+Records are read only if they have a type this program writes: msgpack, and null for
+an empty value. A record of another type (json, which has its own constructor format,
+bytes, pickle) is refused before it is decoded.
+
 A blocked record is also a sign that the file was tampered with, so the run stops
 (exit 5) rather than carrying on with whatever else the file now says.
 
@@ -36,11 +40,29 @@ from ragdemo.errors import DamagedRun
 logging.getLogger("langgraph.checkpoint.serde.jsonplus").setLevel(logging.ERROR)
 
 ALLOWED_MSGPACK_MODULES = None  # None = LangGraph's built-in safe list only, no additions
+WRITTEN_TYPES = frozenset({"msgpack", "null"})  # what JsonPlusSerializer.dumps_typed gives for this state
 
 
-def strict_serializer() -> JsonPlusSerializer:
-    return JsonPlusSerializer(pickle_fallback=False, allowed_json_modules=None,
-                              allowed_msgpack_modules=ALLOWED_MSGPACK_MODULES)
+class RecordRefused(Exception):
+    """A checkpoint record of a type this program never writes."""
+
+
+class _StrictSerializer(JsonPlusSerializer):
+    def __init__(self, blocked: list[str]):
+        super().__init__(pickle_fallback=False, allowed_json_modules=None,
+                         allowed_msgpack_modules=ALLOWED_MSGPACK_MODULES)
+        self._blocked = blocked
+
+    def loads_typed(self, data):
+        if data[0] not in WRITTEN_TYPES:
+            described = f"a record of type {str(data[0])[:40]!r}"
+            self._blocked.append(described)
+            raise RecordRefused(described)
+        return super().loads_typed(data)
+
+
+def strict_serializer(blocked: list[str] | None = None) -> JsonPlusSerializer:
+    return _StrictSerializer(blocked if blocked is not None else [])
 
 
 # 100-ns intervals between the UUID epoch (1582-10-15) and the Unix epoch (1970-01-01).
@@ -104,7 +126,7 @@ def open_checkpoints(path: Path):
     unregister = register_serde_event_listener(on_event)
     connection = sqlite3.connect(path, check_same_thread=False)
     try:
-        yield Checkpoints(Path(path), SqliteSaver(connection, serde=strict_serializer()), blocked)
+        yield Checkpoints(Path(path), SqliteSaver(connection, serde=strict_serializer(blocked)), blocked)
     finally:
         connection.close()
         unregister()

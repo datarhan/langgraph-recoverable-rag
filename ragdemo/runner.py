@@ -299,6 +299,7 @@ def _check_before_resume(folder: Path, questions, provider_name, accept_code_cha
                     failure = storage_failure(error)
                     if failure is not None:  # a full disk is not damage: SQLite could not open its files
                         raise failure from error
+                    checkpoints.refuse_if_tampered()  # a record of a type this program never writes
                     raise DamagedRun(f"{path}: the checkpoint of {row['id']} cannot be read ({error}). "
                                      "Nothing was changed.") from error
                 checkpoints.refuse_if_tampered()
