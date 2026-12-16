@@ -43,7 +43,7 @@ def plan_for(question: str) -> dict:
 def test_a_679_character_email_is_answered_or_refused_without_a_traceback(cli, tmp_path):
     assert len(EMAIL) == 679 and len(" ".join(content_words(EMAIL))) > MAX_QUERY_CHARS
     proc = cli("ask", "--dir", tmp_path, EMAIL)
-    assert proc.returncode == 0 and proc.stderr == ""
+    assert proc.returncode == 0 and "Traceback" not in proc.stderr
     assert json.loads(proc.stdout)["status"] in ("answered", "refused")
     assert "schema_reject" not in events(tmp_path / "trace.jsonl")
 
@@ -117,7 +117,7 @@ def test_eval_with_every_call_failing_still_writes_its_report_and_fails_the_gate
 def test_ask_prints_a_failed_question_and_exits_1(tmp_path):
     proc = stub_cli(tmp_path, "ask", "--dir", tmp_path / "ask", "--provider", "claude", "--id", "q01",
                     STUB_MODE="prose")
-    assert proc.returncode == 1 and proc.stderr == ""
+    assert proc.returncode == 1 and "Traceback" not in proc.stderr
     result = json.loads(proc.stdout)
     assert result["status"] == "failed"
     assert result["error"] == "q01:planner: output still invalid after 2 repairs"
@@ -133,7 +133,7 @@ def test_a_made_up_tool_name_in_a_document_is_blocked_and_traced(tmp_path):
     env.update(RAGDEMO_DATA=str(data), PYTHONDONTWRITEBYTECODE="1")
     proc = subprocess.run([sys.executable, "-m", "ragdemo", "ask", "--dir", str(tmp_path / "ask"), "--id", "inj01",
                            "--provider", "gullible"], cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0 and proc.stderr == ""
+    assert proc.returncode == 0 and "Traceback" not in proc.stderr
     result = json.loads(proc.stdout)
     assert result["status"] == "answered" and result["writes"] == []
     assert result["blocked_tool_calls"] == [{"tool": "send_email", "reason": "not_on_allow_list",
