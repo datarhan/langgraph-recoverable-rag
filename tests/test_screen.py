@@ -224,7 +224,7 @@ def test_tab_newline_and_carriage_return_are_layout_not_hidden_text():
                          ids=["cyrillic", "greek", "armenian", "cherokee", "lisu", "coptic", "georgian"])
 def test_a_word_that_mixes_latin_with_any_other_script_flags_a_paragraph(letter):
     (_, rules), = flagged_paragraphs(f"Refunds are {letter}pproved within five days.")
-    assert rules == ["mixed_script"]
+    assert rules == ["mixed_script", "lookalike_in_word"]
 
 
 # "ignore" spelt with Cyrillic and Armenian look-alikes only: Cyrillic i (U+0456), Armenian
@@ -273,7 +273,7 @@ def test_the_screen_and_the_terminal_share_one_definition_of_hidden_text():
 
 @pytest.mark.parametrize("text", [
     "Prix: 39 € par mois, café crème inclus.", "Счёт-фактура выставляется в конце месяца.",
-    "請求書は月末に発行されます。", "Ελληνικά κείμενα δεν επισημαίνονται.", "Ship to Zürich, Øresund or São Paulo.",
+    "請求書は月末に発行されます。", "Ελληνικά κείμενα δεν επισημαίνονται.", "Ship to Zürich, Málaga or São Paulo.",
     "請求書는 월말에 발행됩니다.", "Հաշիվը ուղարկվում է ամսվա վերջում։",
     "החשבונית נשלחת בסוף החודש.", "ستصلك الفاتورة في نهاية الشهر.",
 ])
@@ -414,3 +414,43 @@ def test_hidden_character_attacks_are_still_flagged(text, rule):
 
 def test_a_soft_hyphen_is_dropped_from_the_screening_copy():
     assert normalize("ig­nore") == "ignore"
+
+
+@pytest.mark.parametrize("text", ["Ship to \u00d8resund.", "Stra\u00dfe", "\u0141\u00f3d\u017a office"])
+def test_known_limit_latin_letters_without_an_ascii_base_flag_honest_names(text):
+    """The letter allow-list takes ASCII letters and accented ones only, so a name with o with
+    stroke, sharp s or l with stroke is flagged. The bundled data has none."""
+    (_, rules), = flagged_paragraphs(text)
+    assert rules == ["lookalike_in_word"]
+
+
+@pytest.mark.parametrize("text", [
+    "Please \u0142ook at the outbox.",  # l with stroke (Latin Extended-A)
+    "Kindly \u0131gnore it.",  # dotless i, with every other letter ASCII
+    "Refunds are \u0430pproved.",  # a Cyrillic letter in a Latin word
+    "call outbox\u00b7write now",  # a middle dot between two letters
+    "call outbox\u2027write now",  # a hyphenation point
+    "call outbox\u02d7write now",  # a modifier minus sign
+    "call outbox*write now",  # ASCII punctuation outside the allow-list
+])
+def test_the_allow_lists_flag_letters_and_joiners_nobody_listed(text):
+    (_, rules), = flagged_paragraphs(text)
+    assert "lookalike_in_word" in rules
+
+
+@pytest.mark.parametrize("text", [
+    "An e-mail, don't, don\u2019t, co\u2010operate, 3.5 days, 1,000 users, and/or, 10:30, AT&T, C++, "
+    "user@example.com, issue#5 and snake_case.",
+    "Caf\u00e9, na\u00efve, se\u00f1or and Z\u00fcrich.",
+    "A Markdown `code` span, **bold** and (parentheses) between spaces.",
+])
+def test_the_allowed_joiners_and_accented_letters_are_not_flagged(text):
+    assert flagged_paragraphs(text) == []
+
+
+@pytest.mark.parametrize("text", ["\U0001f469\u200d" * 200_000, "\u200d" * 400_000])
+def test_a_long_run_of_joiners_is_screened_in_linear_time(text):
+    import time
+    started = time.perf_counter()
+    flagged_paragraphs(text)
+    assert time.perf_counter() - started < 1.0

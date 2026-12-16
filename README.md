@@ -516,7 +516,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `step_done` | `qid`, `step` | A node finished. Written at most once per step id. |
 | `step_replayed` | `qid`, `step` | A node that had already finished was run again, because the process died before LangGraph saved its checkpoint. |
 | `tool_call` | `qid`, `step`, `tool` | A tool call passed the schema and the allow-list and was run. |
-| `passage_flagged` | `qid`, `step`, `chunk_id`, `rules` | A paragraph of a retrieved chunk matches the passage screen. `rules` names the rules it matched: the wording rules `addressed_to_ai`, `override`, `tool_call`, `concealment` and `system_prompt`, read after Unicode normalization, and the character rules `hidden_characters`, `modifier_in_word`, `mixed_script` and `lookalike_in_word` (a letter such as script g, Latin alpha or a small capital inside a word, or a box-drawing line in place of an underscore). The text itself is not copied into the trace. No sentence of that paragraph can be quoted. |
+| `passage_flagged` | `qid`, `step`, `chunk_id`, `rules` | A paragraph of a retrieved chunk matches the passage screen. `rules` names the rules it matched: the wording rules `addressed_to_ai`, `override`, `tool_call`, `concealment` and `system_prompt`, read after Unicode normalization, and the character rules `hidden_characters`, `modifier_in_word`, `mixed_script` and `lookalike_in_word` (two allow-lists: a word with an ASCII letter may hold no other letter than an accented ASCII one, so script g, dotless i or a Cyrillic letter in it is flagged; and between two letters or digits only a space, `_` and `- ' . , / : & + @ #` and the typographic apostrophe and hyphen may stand). The text itself is not copied into the trace. No sentence of that paragraph can be quoted. |
 | `tool_blocked` | `qid`, `step`, `tool`, `reason`, `origin` | A tool call was refused. `reason` is `not_on_allow_list`: the node may not run that tool, whether it exists or not (`unknown_tool` only when a test turns the guard off). `origin` is `retrieved_text` when a passage the node read names the tool as a word. |
 | `retry` | `qid`, `step`, `provider`, `attempt`, `backoff_s`, `error` | A provider call failed and will be tried again after `backoff_s` seconds: about 0.05 s, then 0.1 s (1 s, then 2 s for `claude`), times a factor between 0.5 and 1.5 taken from a hash of the run id, the step and the attempt, so it is the same on every run of a batch; or as long as the provider's Retry-After asks, up to 30 s. |
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
@@ -640,9 +640,10 @@ tests/              pytest suite; writes only under pytest's temp folders
   scripts, Latin look-alikes such as script g or small capitals), but
   look-alike sets it does not know will get past it: each review so far has
   found a new one, and so will the next. It also flags honest text: text that
-  uses the same words, a word that mixes scripts for a reason ("µs"), and
-  words in other languages with marks inside them (Hindi or Thai vowel signs,
-  the Japanese length mark). Soft hyphens, emoji variation selectors and the
+  uses the same words, a word that mixes scripts for a reason ("µs"), names
+  with Latin letters that are not accented ASCII ones ("Øresund", "Straße",
+  "Łódź"), and words in other languages with marks inside them (Hindi or Thai
+  vowel signs, the Japanese length mark). Soft hyphens, emoji variation selectors and the
   joiner inside an emoji sequence are ignored, not flagged.
 - Approval is as safe as the key file. Whoever can read it can sign
   approvals, and `decided_by` is the OS user that ran the command, not an

@@ -39,10 +39,11 @@ from more than one script, whichever scripts they are, is flagged ("mixed_script
 with Cyrillic, but also Cyrillic with Armenian and no Latin letter at all. Accented Latin
 letters are Latin, and Han, Hiragana and Katakana in one Japanese word, or Hangul and Han
 in one Korean word, count as one script. And one more reads the same copy: a word with a
-Latin-script letter that passes for an ordinary one (IPA Extensions such as script g and
-Latin alpha, Phonetic Extensions, small capitals, the click letter that looks like I), or a
-box-drawing or block line between two letters in place of an underscore, is flagged
-("lookalike_in_word").
+letter that is not a plain or accented ASCII letter (script g, dotless i, l with stroke, a
+small capital, a Cyrillic letter) next to an ASCII letter, or any character between two
+letters or digits other than a space, the underscore and - ' . , / : & + @ # and the
+typographic apostrophe and hyphen, is flagged ("lookalike_in_word"). These two are
+allow-lists: they do not depend on knowing which look-alike is used.
 
 What it is not. It is a heuristic for English text. It matches wording, not intent: a
 planted instruction worded another way, written in another language, or split across
@@ -129,16 +130,21 @@ def _without_benign_invisibles(text: str) -> str:
     (hyphenation hints, common in text pasted from web pages), a text or emoji variation
     selector right after a symbol (U+2764 U+FE0F), and a zero-width joiner between two emoji
     (woman, ZWJ, laptop). The same characters anywhere else still count as hidden."""
+    # following[i]: the first character after position i that is not a variation selector.
+    # Built in one pass from the end, so a long run of joiners costs linear time.
+    following, after = [""] * len(text), ""
+    for index in range(len(text) - 1, -1, -1):
+        following[index] = after
+        if text[index] not in _VARIATION_SELECTORS:
+            after = text[index]
     kept = []
     for index, char in enumerate(text):
         if char == _SOFT_HYPHEN:
             continue
         if char in _VARIATION_SELECTORS and kept and _is_emoji(kept[-1]):
             continue
-        if char == _ZWJ and kept and _is_emoji(kept[-1]):
-            following = next((c for c in text[index + 1:] if c not in _VARIATION_SELECTORS), "")
-            if following and _is_emoji(following):
-                continue
+        if char == _ZWJ and kept and _is_emoji(kept[-1]) and following[index] and _is_emoji(following[index]):
+            continue
         kept.append(char)
     return "".join(kept)
 
@@ -201,28 +207,35 @@ def _mixes_scripts(joined: str) -> bool:
     return False
 
 
-# Latin-script letters that pass for ordinary ones: IPA Extensions (script g, Latin alpha,
-# iota, the small capitals there), Phonetic Extensions and their Supplement, the click
-# letters of Latin Extended-B (one looks like I) and every other small capital. Being Latin,
-# they do not mix scripts. English text has no use for them inside a word.
-_LOOKALIKE_RANGES = ((0x0250, 0x02AF), (0x1D00, 0x1DBF), (0x01C0, 0x01C3))
-# Lines that pass for an underscore between two parts of a name: box drawing, block
-# elements and the ties (NFKC already turns the double low line into a space and a mark).
-_UNDERSCORE_LIKE = re.compile(r"(?<=[^\W_])[\u2500-\u259F\u203F\u2040\u2054](?=[^\W_])")
+# Allow-lists, not lists of known tricks: inside a word that has an ASCII letter, every other
+# letter must be an ASCII letter with accents (its NFD form starts with an ASCII letter: e,
+# n, u under é, ñ, ü). Script g, dotless i, l with stroke, small capitals and Cyrillic or Greek
+# letters in a Latin word are flagged whatever block they come from. Between two letters or
+# digits only these may stand, besides a space and the ASCII underscore.
+_JOINERS_ALLOWED = frozenset("-'.,/:&+@#\u2019\u2010")
 
 
-def _is_lookalike_letter(char: str) -> bool:
-    code = ord(char)
-    return (any(low <= code <= high for low, high in _LOOKALIKE_RANGES)
-            or "LATIN LETTER SMALL CAPITAL" in unicodedata.name(char, ""))
+def _plain_latin(letter: str) -> bool:
+    first = unicodedata.normalize("NFD", letter)[0]
+    return first.isascii() and first.isalpha()
+
+
+def _is_word_char(char: str) -> bool:
+    return char == "_" or unicodedata.category(char)[0] in "LN"
 
 
 def _lookalike_in_word(joined: str) -> bool:
-    """A word of two or more letters with one of the letters above, or an underscore look-alike
-    between two letters or digits. A phonetic letter standing alone, as in a pronunciation
-    guide, is not flagged, nor are box-drawing lines between spaces."""
-    words = re.findall(r"[^\W\d_]{2,}", joined)
-    return any(_is_lookalike_letter(c) for word in words for c in word) or bool(_UNDERSCORE_LIKE.search(joined))
+    """A word with an ASCII letter and a letter that is not one (accents aside), or a character
+    outside _JOINERS_ALLOWED between two letters, digits or underscores."""
+    for word in re.findall(r"[^\W\d_]+", joined):
+        if any(c.isascii() for c in word) and not all(c.isascii() or _plain_latin(c) for c in word):
+            return True
+    for index in range(1, len(joined) - 1):
+        char = joined[index]
+        if (char not in _JOINERS_ALLOWED and not char.isspace() and not _is_word_char(char)
+                and _is_word_char(joined[index - 1]) and _is_word_char(joined[index + 1])):
+            return True
+    return False
 
 
 def _rules_matched(paragraph: str) -> list[str]:
