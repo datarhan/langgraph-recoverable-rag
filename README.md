@@ -379,7 +379,12 @@ a last line that is cut short. That line is cut off at the next start (in the
 trace this is recorded as `trace_repaired`). A bad line anywhere else, a
 decision that is not `approved` or `rejected`, or a checkpoint that asks to
 rebuild a Python type this program never stores means the folder was edited or
-the disk is failing: the run stops with exit 5 and changes nothing.
+the disk is failing: the run stops with exit 5 and changes nothing. A resume
+reads and checks everything first: `run.json`, the three JSONL files, every
+signature in `decisions.jsonl` and the checkpoint of every question. Only when
+all of that passes does it cut off a torn last line, record an accepted code
+change, save `run.json` or rebuild the index, so damage found in a later
+question does not let the earlier ones go out first.
 
 Exit codes:
 
@@ -390,7 +395,7 @@ Exit codes:
 | 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, or `--provider` differs from the stored one; a decision that contradicts an earlier one. |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
-| 5 | Damaged run: a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record, an altered checkpoint, or a failed append whose partial line could not be removed. Nothing is repaired or written; fix or remove the file by hand. |
+| 5 | Damaged run: `run.json` that is not valid JSON, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record, an altered checkpoint, or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
 | 70 | The crash asked for with `--crash-after-write`. |
 
 ### `faults`
@@ -442,7 +447,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `approval_granted` | `qid`, `step`, `key` | The paused write was approved, and the approval in `decisions.jsonl` matches the content. |
 | `approval_rejected` | `qid`, `step`, `key`, `reason` | The paused write was rejected. No row is written and the question is finished. |
 | `rejection_too_late` | `qid`, `key` | A rejection came for a row that was already in the outbox. The row stays. |
-| `checkpoint_rejected` | `type` | A checkpoint asked to rebuild a type outside LangGraph's safe list. It was not executed and the run stops with exit 5. |
+| `checkpoint_rejected` | `type` | A checkpoint read during the run asked to rebuild a type outside LangGraph's safe list. It was not executed and the run stops with exit 5. A checkpoint altered before the command is found by the checks at the start of the resume, which write nothing, this event included; the event appears only if the file is changed while the command runs. |
 | `write` | `qid`, `step`, `key` | A row was appended to the outbox. |
 | `write_skipped` | `qid`, `step`, `key` | The key was already in the outbox; nothing was appended. |
 | `crash_injected` | `qid`, `step`, `after_writes` | Last line before `os._exit(70)`. |

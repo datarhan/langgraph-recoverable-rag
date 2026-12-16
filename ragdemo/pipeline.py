@@ -17,19 +17,22 @@ from ragdemo.trace import MemoryTracer
 
 def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None, degrade=None,
                enforce_allow_list=True, sleep=time.sleep, crash_after=None, run_id="adhoc",
-               done_steps=None, require_approval=False) -> Deps:
-    """Build the index in `workdir` and connect provider, guard, outbox and caps."""
+               done_steps=None, require_approval=False, decisions=None) -> Deps:
+    """Build the index in `workdir` and connect provider, guard, outbox and caps. A batch run
+    passes the `decisions` it has already checked; this is where files start to change."""
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     tracer = tracer if tracer is not None else MemoryTracer()
     budget = budget if budget is not None else Budget()
+    decisions = decisions if decisions is not None else Decisions(workdir / "decisions.jsonl", run_id)
+    decisions.repair()
     build_index(workdir / "index.sqlite", load_chunks(CORPUS_DIR), degrade=degrade)
     outbox = Outbox(workdir / "outbox.jsonl", tracer, crash_after=crash_after)
     return Deps(
         call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep),
         tools=ToolBox(Index(workdir / "index.sqlite"), outbox, tracer, enforce_allow_list),
         outbox=outbox, tracer=tracer, budget=budget, glossary=load_glossary(),
-        decisions=Decisions(workdir / "decisions.jsonl", run_id), run_id=run_id,
+        decisions=decisions, run_id=run_id,
         require_approval=require_approval,
         done_steps=set(done_steps or ()),
     )

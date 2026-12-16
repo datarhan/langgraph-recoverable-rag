@@ -97,8 +97,9 @@ class Decisions:
         self._key: bytes | None = None
         self._made: dict[tuple[str, str], str] = {}
         self._shown: set[tuple[str, str]] = set()
-        rows, torn_bytes = load_jsonl(self.path, required="key")
-        cut_off(self.path, torn_bytes)  # a decision cut short was never acted on
+        # Read only: a resume checks every file before it changes any (runner.py). A decision
+        # cut short by a crash was never acted on; repair() removes it once the checks pass.
+        rows, self.torn_bytes = load_jsonl(self.path, required="key")
         self._shown_before: frozenset[tuple[str, str]] = frozenset()
         if not rows:
             return
@@ -146,6 +147,11 @@ class Decisions:
         if row["decision"] not in ((APPROVED, REJECTED) if kind == "decision" else (None,)):
             return "holds no valid decision" if kind == "decision" else "is a shown record with a decision"
         return None
+
+    def repair(self) -> None:
+        """Cut off a last line that a crash left incomplete."""
+        cut_off(self.path, self.torn_bytes)
+        self.torn_bytes = 0
 
     def get(self, key: str, payload_sha256: str) -> str | None:
         """The decision made about this write with exactly this content, if any."""

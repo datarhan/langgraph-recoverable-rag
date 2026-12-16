@@ -82,10 +82,12 @@ class Checkpoints:
     def __init__(self, path: Path, saver: SqliteSaver, blocked: list[str]):
         self.path, self.saver, self._blocked = path, saver, blocked
 
-    def refuse_if_tampered(self, tracer) -> None:
-        """Call after anything that reads a checkpoint."""
+    def refuse_if_tampered(self, tracer=None) -> None:
+        """Call after anything that reads a checkpoint. The checks before a resume pass no
+        tracer: they run before anything may be written, the trace included."""
         if self._blocked:
-            tracer.emit("checkpoint_rejected", type=self._blocked[0])
+            if tracer is not None:
+                tracer.emit("checkpoint_rejected", type=self._blocked[0])
             raise DamagedRun(f"{self.path} asks to rebuild {self._blocked[0]}, a type this program never "
                              "stores. It was not executed. The file has been altered; the run is "
                              "stopped and nothing further was written.")

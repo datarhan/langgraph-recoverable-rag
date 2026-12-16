@@ -10,8 +10,8 @@ from ragdemo import manifest
 from ragdemo.approval_key import load_key
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.checkpoints import newest_checkpoint_ns, open_checkpoints
-from ragdemo.errors import UsageError
-from ragdemo.decisions import APPROVED, REJECTED, payload_hash
+from ragdemo.errors import DamagedRun, UsageError
+from ragdemo.decisions import APPROVED, REJECTED, Decisions, payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.lock import folder_lock
 from ragdemo.modelcall import ModelCallFailed
@@ -20,6 +20,7 @@ from ragdemo.paths import require_data
 from ragdemo.pipeline import build_deps
 from ragdemo.providers import make_provider
 from ragdemo.providers.scripted import ScriptedProvider
+from ragdemo.jsonl import load_jsonl
 from ragdemo.trace import FileTracer, read_trace
 
 EXIT_OK, EXIT_INCOMPLETE, EXIT_USAGE, EXIT_APPROVAL, EXIT_BUDGET = 0, 1, 2, 3, 4
@@ -53,8 +54,8 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 report) -> int:
     accepted = None
     if resume:
-        _refuse_if_clock_is_behind(folder / "checkpoints.sqlite")
-        stored, accepted = manifest.load_for_resume(folder, questions, provider_name, accept_code_change)
+        # Every check first. Nothing in the folder changes until all of them have passed.
+        stored, accepted, decisions = _check_before_resume(folder, questions, provider_name, accept_code_change)
         provider = make_provider(stored["provider"])
         if stored["model"] != getattr(provider, "model", None):
             raise UsageError(f"this run was started with model {stored['model']}; the provider is now set "
@@ -73,9 +74,12 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
             load_key(folder, create=True)  # made now, so a key that cannot be used stops the run first
         stored = manifest.create(folder, questions, provider.name, getattr(provider, "model", None),
                                  require_approval)
+        decisions = Decisions(folder / "decisions.jsonl", stored["run_id"])
     run_id = stored["run_id"]
 
-    tracer = FileTracer(folder / "trace.jsonl")  # cuts off a torn last line before anything reads it
+    # From here on files change: the torn last line of the trace is cut off, code_change_accepted
+    # is traced, run.json is saved and the index is rebuilt.
+    tracer = FileTracer(folder / "trace.jsonl")
     if accepted:
         tracer.emit("code_change_accepted", **accepted)
     if resume and (accepted or stricter):
@@ -86,7 +90,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
     deps = build_deps(folder, provider, fallback=ScriptedProvider("scripted-fallback"),
                       tracer=tracer, budget=Budget(max_steps, max_cost), sleep=sleep,
                       crash_after=crash_after, run_id=run_id, done_steps=done_steps,
-                      require_approval=stored["require_approval"])
+                      require_approval=stored["require_approval"], decisions=decisions)
 
     if resume:
         tracer.emit("run_resume", run_id=run_id)
@@ -205,6 +209,32 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
         return EXIT_APPROVAL
     tracer.emit("run_done", completed=completed, rejected=rejected, failed=failed)
     return EXIT_OK if failed == 0 else EXIT_INCOMPLETE
+
+
+def _check_before_resume(folder: Path, questions, provider_name, accept_code_change):
+    """Read and check everything a resume depends on before it changes a byte: the clock,
+    run.json, trace.jsonl, outbox.jsonl, decisions.jsonl (every signature) and the
+    checkpoint of every thread (no type this program never stores). Damage raises
+    DamagedRun (exit 5) while every file is still as it was. A torn last line is not damage
+    here; it is cut off once all the checks have passed. Returns (run.json, accepted code
+    change or None, the checked decisions)."""
+    _refuse_if_clock_is_behind(folder / "checkpoints.sqlite")
+    stored, accepted = manifest.load_for_resume(folder, questions, provider_name, accept_code_change)
+    load_jsonl(folder / "trace.jsonl", required="seq")
+    load_jsonl(folder / "outbox.jsonl", required="key")
+    decisions = Decisions(folder / "decisions.jsonl", stored["run_id"])
+    path = folder / "checkpoints.sqlite"
+    if path.exists():
+        with open_checkpoints(path) as checkpoints:
+            graph = build_graph(None, checkpoints.saver)
+            for row in questions:
+                try:
+                    graph.get_state({"configurable": {"thread_id": f"{stored['run_id']}:{row['id']}"}})
+                except Exception as error:  # a blob the serializer cannot read, a broken table
+                    raise DamagedRun(f"{path}: the checkpoint of {row['id']} cannot be read ({error}). "
+                                     "Nothing was changed.") from error
+                checkpoints.refuse_if_tampered()
+    return stored, accepted, decisions
 
 
 def _refuse_if_clock_is_behind(path: Path) -> None:

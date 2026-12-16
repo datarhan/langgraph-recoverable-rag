@@ -30,6 +30,7 @@ def test_tampered_checkpoint_does_not_execute_and_the_resume_is_refused(cli, tmp
     run, marker = tmp_path / "run", tmp_path / "created-by-the-checkpoint"
     assert cli("run", "--dir", run, "--max-steps", "10").returncode == 4
     rows_before = len(read_jsonl(run / "outbox.jsonl"))
+    trace_before = (run / "trace.jsonl").read_bytes()
     plant_constructor_call(run / "checkpoints.sqlite", "os", "mkdir", [str(marker)])
 
     proc = cli("run", "--dir", run, "--resume")
@@ -38,9 +39,9 @@ def test_tampered_checkpoint_does_not_execute_and_the_resume_is_refused(cli, tmp
     assert proc.returncode == 5
     assert "checkpoints.sqlite" in proc.stderr and "os.mkdir" in proc.stderr
     assert "Traceback" not in proc.stderr
-    trace = read_jsonl(run / "trace.jsonl")
-    assert trace[-1]["event"] == "checkpoint_rejected" and trace[-1]["type"] == "os.mkdir"
-    assert len(read_jsonl(run / "outbox.jsonl")) == rows_before  # and nothing was written after it
+    # Found by the checks before the resume writes anything: no row, and not even a trace line.
+    assert (run / "trace.jsonl").read_bytes() == trace_before
+    assert len(read_jsonl(run / "outbox.jsonl")) == rows_before
 
 
 def test_untampered_checkpoints_load_under_the_strict_serializer(cli, tmp_path):

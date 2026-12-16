@@ -21,7 +21,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import ragdemo
-from ragdemo.errors import UsageError
+from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.paths import CORPUS_DIR, GLOSSARY
 
 DATA_INPUTS = ("corpus", "questions", "glossary")
@@ -89,7 +89,13 @@ def load_for_resume(folder: Path, questions: list[dict], provider_name: str | No
     path = Path(folder) / "run.json"
     if not path.exists():
         raise UsageError(f"--resume: no run found in {folder}")
-    stored = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        stored = json.loads(path.read_bytes())
+    except (ValueError, UnicodeDecodeError) as error:
+        raise DamagedRun(f"{path} is not valid JSON ({error}). Nothing was changed; repair or remove the "
+                         "file by hand, or start a new run in another --dir.") from error
+    if not isinstance(stored, dict):
+        raise DamagedRun(f"{path} does not hold a run description. Nothing was changed.")
     if "inputs" not in stored:
         raise UsageError(f"{path} does not record its inputs (it was written by an older version), so "
                          "--resume cannot check them; start a new run in another --dir")
