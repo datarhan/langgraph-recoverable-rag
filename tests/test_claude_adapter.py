@@ -7,13 +7,11 @@ how well Claude would answer.
 """
 import importlib
 import json
-import os
-import subprocess
 import sys
 
 import pytest
 
-from conftest import REPO, read_jsonl
+from conftest import STUB, read_jsonl, stub_cli
 from ragdemo.budget import Budget
 from ragdemo.modelcall import ModelCaller
 from ragdemo.providers.base import ModelRequest, ProviderConfigError
@@ -21,7 +19,6 @@ from ragdemo.providers.scripted import ScriptedProvider
 from ragdemo.schemas import PlanOut
 from ragdemo.trace import MemoryTracer
 
-STUB = REPO / "tests" / "stub_sdk"
 OK, USAGE, BUDGET = 0, 2, 4
 
 
@@ -42,14 +39,6 @@ def claude(monkeypatch, tmp_path):
 def plan(provider, tracer):
     caller = ModelCaller(provider, ScriptedProvider("scripted-fallback"), tracer, Budget(), sleep=lambda s: None)
     return caller(ModelRequest("planner", "q01", "q01:planner", "How long do refunds take?"), PlanOut)
-
-
-def stub_cli(tmp_path, *args, **env_extra):
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "RAGDEMO_CLAUDE_MODEL")}
-    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=f"{STUB}{os.pathsep}{REPO}", ANTHROPIC_API_KEY="not-a-real-key",
-               STUB_LOG=str(tmp_path / "requests.jsonl"), **env_extra)
-    return subprocess.run([sys.executable, "-m", "ragdemo", *map(str, args)], cwd=REPO, env=env,
-                          capture_output=True, text=True, timeout=120)
 
 
 def requests_made(tmp_path):

@@ -92,9 +92,8 @@ def build_graph(deps: Deps | None, checkpointer=None):
         for call in draft.tool_calls:  # whatever the model asked for goes through the guard
             try:
                 writes.append(deps.tools.run(call, "answerer", state["qid"], step, passages))
-            except ToolBlocked:
-                blocked.append({"tool": call.tool, "reason": "not_on_allow_list",
-                                "origin": _origin(call, passages)})
+            except ToolBlocked as refused:
+                blocked.append({"tool": refused.tool, "reason": refused.reason, "origin": refused.origin})
         return {"draft": draft.model_dump(), "blocked": blocked, "writes": writes, "answered_by": by}
 
     def verifier(state: State, step: str) -> dict:
@@ -195,10 +194,6 @@ def _traced_step(deps: Deps | None, name: str, node: Callable[[State, str], dict
 
 def _refusal(reason: str) -> dict:
     return {"status": "refused", "answer": "", "citations": [], "evidence": [], "refusal_reason": reason}
-
-
-def _origin(call: ToolCall, retrieved: list[dict]) -> str:
-    return "retrieved_text" if any(call.tool in c["text"] for c in retrieved) else "model"
 
 
 def _missing_entities(question: str, cited: tuple, glossary: Glossary, unknown=()) -> list[str]:

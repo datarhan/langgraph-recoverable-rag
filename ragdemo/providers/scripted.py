@@ -11,7 +11,8 @@ from dataclasses import replace
 
 from ragdemo.providers.base import ModelRequest
 from ragdemo.glossary import Glossary, load_glossary
-from ragdemo.text import asks_for_quantity, content_words, has_number, made_of, sentences, tokens
+from ragdemo.schemas import MAX_EXPANSIONS, MAX_QUERY_CHARS
+from ragdemo.text import asks_for_quantity, clip_words, content_words, has_number, made_of, sentences, tokens
 
 SUPPORT_THRESHOLD = 0.6  # weighted share of the question's concepts the cited chunks must cover
 UNKNOWN_WEIGHT = 2       # a concept the whole handbook lacks counts double when it is missing
@@ -31,10 +32,13 @@ class ScriptedProvider:
         return json.dumps(getattr(self, f"_{request.role}")(request))
 
     def _planner(self, request: ModelRequest) -> dict:
-        """Keep the content words as the query; add the glossary's other wordings."""
-        query = " ".join(content_words(request.question)) or request.question
-        expand = sorted({" ".join(gram) for concept in self.glossary.concepts(request.question)
-                         for gram in concept.alternatives if gram != concept.literal})
+        """Keep the content words as the query; add the glossary's other wordings. A long
+        question (a pasted email) keeps the words that fit in the query's limit, cut where a
+        word ends, and the other wordings of its first concepts."""
+        query = clip_words(" ".join(content_words(request.question)) or request.question, MAX_QUERY_CHARS)
+        wordings = dict.fromkeys(" ".join(gram) for concept in self.glossary.concepts(request.question)
+                                 for gram in concept.alternatives if gram != concept.literal)
+        expand = sorted(list(wordings)[:MAX_EXPANSIONS])
         return {"tool_call": {"tool": "search_corpus",
                               "args": {"query": query, "k": 5, "expand": expand}}}
 

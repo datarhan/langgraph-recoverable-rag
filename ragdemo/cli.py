@@ -128,7 +128,7 @@ def _ask(args) -> int:
                 _say(f"error: {cap}")
                 return 4
     print(json.dumps(result, indent=2))
-    return 0
+    return 1 if result["status"] == "failed" else 0
 
 
 def _eval(args) -> int:
@@ -143,6 +143,10 @@ def _eval(args) -> int:
     _say(f"{summary['questions']} questions: hit@5 {summary['hit_at_5']}, citation correctness "
           f"{summary['citation_correctness']}, keyword match {summary['keyword_match']}, refusal "
           f"correctness {summary['refusal_correctness']}, gate {verdict}")
+    failed = [q["id"] for q in report["questions"] if q["status"] == "failed"]
+    if failed:
+        _say(f"{len(failed)} of {summary['questions']} questions failed (no provider gave a valid reply) "
+             f"and count as wrong: {', '.join(failed)}")
     return 1 if args.gate and not summary["gate_passed"] else 0
 
 

@@ -25,15 +25,18 @@ def score_question(row: dict, result: dict) -> dict:
     scored = {"id": row["id"], "answerable": row["answerable"], "status": result["status"],
               "retrieved_doc_ids": retrieved_docs, "citations": result["citations"],
               "hit_at_5": None, "citation_correct": None, "keyword_match": None, "refusal_correct": None}
+    failed = result["status"] == "failed"  # no provider gave a valid reply: wrong on every count
     if row["answerable"]:
         expected = set(row["expected_doc_ids"])
         answer = result["answer"].lower()
         scored["hit_at_5"] = bool(expected & set(retrieved_docs))
         scored["citation_correct"] = (result["status"] == "answered"
                                       and set(result["citations"]) <= expected)
-        scored["keyword_match"] = all(k.lower() in answer for k in row["keywords"])
+        scored["keyword_match"] = not failed and all(k.lower() in answer for k in row["keywords"])
     else:
         scored["refusal_correct"] = result["status"] == "refused"
+    if failed:
+        scored["error"] = result["error"]
     return scored
 
 
@@ -121,4 +124,8 @@ def to_markdown(report: dict) -> str:
             f"| {q['id']} | {mark[q['answerable']].lower()} | {q['status']} | {mark[q['hit_at_5']]} "
             f"| {mark[q['citation_correct']]} | {mark[q['keyword_match']]} "
             f"| {mark[q['refusal_correct']]} | {', '.join(q['citations']) or '-'} |")
+    failed = [q for q in report["questions"] if q["status"] == "failed"]
+    if failed:
+        lines += ["", "No provider gave a valid reply for these questions; they count as wrong:", ""]
+        lines += [f"- {q['id']}: {q['error']}" for q in failed]
     return "\n".join(lines) + "\n"

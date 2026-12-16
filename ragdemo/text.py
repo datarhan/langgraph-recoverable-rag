@@ -121,6 +121,19 @@ def content_words(text: str) -> list[str]:
     return kept
 
 
+def clip_words(text: str, limit: int) -> str:
+    """At most `limit` characters of `text`, cut where a word ends. Only a first word that is
+    longer than `limit` is cut inside, as there is nothing better."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    if not text[limit].isspace():  # the cut falls inside a word: leave that word out
+        last_gap = re.search(r"\s+\S*$", head)
+        if last_gap and last_gap.start() > 0:
+            head = head[:last_gap.start()]
+    return head.rstrip() or head
+
+
 def unused_quotes(answer: str, quotes: list[str]) -> list[str] | None:
     """None if `answer` holds anything besides `quotes` joined by spaces (or is empty);
     otherwise the quotes the answer does not use."""

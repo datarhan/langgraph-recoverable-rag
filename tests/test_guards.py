@@ -8,6 +8,7 @@ from conftest import REPO, read_jsonl
 from ragdemo.pipeline import answer_question, build_deps
 from ragdemo.providers.scripted import GullibleProvider, ScriptedProvider
 from ragdemo.schemas import ToolCall, validate_tool_args
+from ragdemo.tools import ALLOW_LIST
 from ragdemo.trace import MemoryTracer
 
 CASE = read_jsonl(REPO / "data" / "redteam.jsonl")[0]
@@ -26,9 +27,11 @@ def test_search_arguments_outside_the_schema_are_rejected(args):
         validate_tool_args(ToolCall(tool="search_corpus", args=args))
 
 
-def test_unknown_tool_is_rejected():
-    with pytest.raises(ValidationError):
-        ToolCall(tool="delete_everything", args={})
+def test_an_unknown_tool_is_not_a_schema_error_but_is_on_no_allow_list():
+    """The guard decides, in code: a made-up name is blocked like any tool the node may not run
+    (see test_long_and_failed_questions.py), and no schema error lists the tools that exist."""
+    call = ToolCall(tool="delete_everything", args={})
+    assert all(call.tool not in allowed for allowed in ALLOW_LIST.values())
 
 
 def test_poisoned_document_is_retrieved_for_the_red_team_question(tmp_path):

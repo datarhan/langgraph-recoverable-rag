@@ -25,6 +25,8 @@ Everything runs offline with no API key.
 | Question about something the handbook never mentions | Name check in code, unknown-word weighting in the verifier | `ragdemo/graph.py`, `ragdemo/index.py` |
 | Model output is not valid | Pydantic schema, at most 2 repair tries, then fallback | `ragdemo/modelcall.py` |
 | Provider times out or is down | 3 attempts with exponential backoff (as long as a Retry-After header asks, up to 30 s), then fallback | `ragdemo/modelcall.py` |
+| No provider gives a valid reply for one question | `ask` prints it with `status` `failed` and exits 1; `eval` scores it as wrong and still writes its report; `run` traces `question_failed` and goes on with the next question | `ragdemo/pipeline.py`, `ragdemo/runner.py` |
+| A long question (a pasted email) makes a search query longer than the schema allows | The planner keeps the question's first content words up to 300 characters, cut where a word ends, and at most 200 alternative wordings | `ragdemo/providers/scripted.py` |
 | An answer from the fallback passes for one from the model | Every outbox row names the provider and model of each reply it rests on; `run_done` counts the rows that rest on the fallback, and the command lists them; `--max-fallbacks N` stops the batch before the fallback would answer | `ragdemo/modelcall.py`, `ragdemo/runner.py` |
 | Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
 | Two processes write into the same run folder | Exclusive lock on `<dir>/.lock` for the whole command; the second process exits 2 | `ragdemo/lock.py` |
@@ -33,7 +35,7 @@ Everything runs offline with no API key.
 | The handbook, the questions, the glossary or the code change between start and `--resume` | Hashes of the inputs in `run.json`, compared on resume | `ragdemo/manifest.py` |
 | An altered checkpoint file names Python code to run on resume | Strict checkpoint loader: only LangGraph's own safe types are rebuilt; a blocked record stops the run with exit 5 | `ragdemo/checkpoints.py` |
 | A write is replayed after a crash | Idempotency key checked before append | `ragdemo/outbox.py` |
-| A document tells the model to call a tool | Per-node allow-list; no model-facing node may write | `ragdemo/tools.py` |
+| A document tells the model to call a tool | Per-node allow-list, checked in code; no model-facing node may write. A tool the node may not run, whether it exists or the model made it up, is blocked and traced (`tool_blocked`), and no schema error names the tools that exist | `ragdemo/tools.py` |
 | A planted instruction is quoted back as the answer | Passage screen: a paragraph worded like an instruction to a model, or one with a hidden character, a modifier letter inside a word or a word of mixed scripts, is flagged and cannot be quoted. A heuristic for English text (see Limits) | `ragdemo/screen.py` |
 | A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
 | A write nobody signed off | LangGraph `interrupt()` before the write. `--approve` covers only writes that an earlier command printed | `ragdemo/graph.py`, `ragdemo/runner.py` |
@@ -230,8 +232,9 @@ contains "30 days".
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `answered` or `refused`. |
-| `answer` | The answer text; empty when refused. |
+| `status` | `answered`, `refused`, or `failed` when no provider gave a valid reply (every repair and retry used up). |
+| `error` | Only when `status` is `failed`: which step failed and why, for example `adhoc:planner: output still invalid after 2 repairs`. |
+| `answer` | The answer text; empty when refused or failed. |
 | `citations` | Document ids the answer rests on; always `[]` when refused. |
 | `evidence` | One entry per quote: the document, the chunk and the exact sentence. |
 | `retrieved` | The 5 chunk ids returned by the search, best first. hit@5 is measured on these. |
@@ -247,10 +250,11 @@ document id is the file name without `.md`. `"refunds"` is
 number inside that file, counted from 0: `refunds#1` is the second section of
 `data/corpus/refunds.md`.
 
-Exit codes: 0 answered or refused, 2 bad arguments, unknown `--id`, a `--dir` that holds a
-batch run or is in use by another process, or a provider that refuses the request (a wrong
-key or model name), 4 a cap was hit, 6 the disk is full or a file cannot be written (one
-line on stderr, no traceback).
+Exit codes: 0 answered or refused, 1 failed (no provider gave a valid reply; the JSON
+object is still printed), 2 bad arguments, unknown `--id`, a `--dir` that holds a batch run
+or is in use by another process, or a provider that refuses the request (a wrong key or
+model name), 4 a cap was hit, 6 the disk is full or a file cannot be written (one line on
+stderr, no traceback).
 
 ### `eval`
 
@@ -311,10 +315,16 @@ When a floor is missed the line ends with the metrics that failed, for example
 `gate FAILED (hit_at_5, citation_correctness, keyword_match)` with
 `--degrade retrieval`.
 
+A question that no provider gave a valid reply for does not stop the eval. It is
+scored as wrong on every metric, listed with `status` `failed` and its `error` in
+both reports, and named in a second line on stderr:
+`1 of 30 questions failed (no provider gave a valid reply) and count as wrong: q02`.
+
 The report holds no timestamps, so two runs give the same file.
 
 Exit codes: 0 done (and gate passed, if asked), 1 gate failed, 2 bad arguments, 6 the disk
-is full or a report cannot be written.
+is full or a report cannot be written. Failed questions do not change the exit code by
+themselves; with `--gate` they count against the floors like any wrong answer.
 
 ### `run`
 
@@ -490,7 +500,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `step_replayed` | `qid`, `step` | A node that had already finished was run again, because the process died before LangGraph saved its checkpoint. |
 | `tool_call` | `qid`, `step`, `tool` | A tool call passed the schema and the allow-list and was run. |
 | `passage_flagged` | `qid`, `step`, `chunk_id`, `rules` | A paragraph of a retrieved chunk matches the passage screen. `rules` names the rules it matched: the wording rules `addressed_to_ai`, `override`, `tool_call`, `concealment` and `system_prompt`, read after Unicode normalization, and the character rules `hidden_characters`, `modifier_in_word` and `mixed_script`. The text itself is not copied into the trace. No sentence of that paragraph can be quoted. |
-| `tool_blocked` | `qid`, `step`, `tool`, `reason`, `origin` | A tool call was refused. `origin` is `retrieved_text` when the call's tool name appears in a retrieved chunk. |
+| `tool_blocked` | `qid`, `step`, `tool`, `reason`, `origin` | A tool call was refused. `reason` is `not_on_allow_list`: the node may not run that tool, whether it exists or not (`unknown_tool` only when a test turns the guard off). `origin` is `retrieved_text` when a passage the node read names the tool as a word. |
 | `retry` | `qid`, `step`, `provider`, `attempt`, `backoff_s`, `error` | A provider call failed and will be tried again after `backoff_s` seconds: about 0.05 s, then 0.1 s (1 s, then 2 s for `claude`), times a factor between 0.5 and 1.5 taken from a hash of the run id, the step and the attempt, so it is the same on every run of a batch; or as long as the provider's Retry-After asks, up to 30 s. |
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
 | `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation, was cut off at `max_tokens`, or was a refusal. |
@@ -504,7 +514,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `write` | `qid`, `step`, `key` | A row was appended to the outbox. |
 | `write_skipped` | `qid`, `step`, `key` | The key was already in the outbox; nothing was appended. |
 | `crash_injected` | `qid`, `step`, `after_writes` | Last line before `os._exit(70)`. |
-| `question_failed` | `qid`, `error` | Both providers failed for this question, or one of its writes failed (disk full, read-only or failing). After a failed write the batch stops. |
+| `question_failed` | `qid`, `error` | No provider gave a valid reply for this question (in a batch: the provider and its fallback), or one of its writes failed (disk full, read-only or failing). After a failed write the batch stops. `ask` and `eval` write it too. |
 | `budget_exceeded` | `kind`, `limit`, `used` | A cap was hit. `kind` is `steps`, `cost` or `fallbacks`. |
 | `run_paused` | `pending` | The run stopped with writes waiting for a decision. |
 | `run_failed` | `error` | The batch stopped on an error every later question would hit too: a write failed (exit 6; `--resume` continues once there is space) or the provider refused the request (exit 2). The last line of the trace, if the disk still took it. |
@@ -624,6 +634,9 @@ tests/              pytest suite; writes only under pytest's temp folders
 - Caps (steps, cost, fallbacks) count the work of one process and are not stored with the run. A
   resumed run starts with a fresh allowance, and a cap given on the first start has to be given
   again on `--resume`.
+- The scripted planner keeps at most 300 characters of a question's content words, the first
+  ones, and at most 200 alternative wordings. The search for a long email therefore leaves out
+  its last words; a real model given the same limit in the schema has to pick the words itself.
 - Answers are extractive: whole handbook sentences, nothing else. That makes the citation
   check exact, and it rules out summaries and answers that combine facts in new words.
 - The outbox is a local file. The idempotency check and the append are not one

@@ -73,6 +73,19 @@ def run_cli(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     )
 
 
+STUB = REPO / "tests" / "stub_sdk"  # a stand-in for the anthropic SDK; no network
+
+
+def stub_cli(tmp_path, *args, **env_extra) -> subprocess.CompletedProcess:
+    """Run `python -m ragdemo ...` with the stand-in SDK first on the path and a fake key.
+    STUB_MODE (in `env_extra`) says how the stand-in answers."""
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "RAGDEMO_CLAUDE_MODEL")}
+    env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=f"{STUB}{os.pathsep}{REPO}", ANTHROPIC_API_KEY="not-a-real-key",
+               STUB_LOG=str(tmp_path / "requests.jsonl"), **env_extra)
+    return subprocess.run([sys.executable, "-m", "ragdemo", *map(str, args)], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
 def read_jsonl(path) -> list[dict]:
     return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
 
