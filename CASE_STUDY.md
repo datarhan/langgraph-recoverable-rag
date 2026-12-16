@@ -212,7 +212,7 @@ Each row is exercised by a test in `tests/` that runs the real code path.
 | Instruction planted in a document | Per-node allow-list, checked in code; the node that reads retrieved text has no tools. A tool name the model made up is on no allow-list either | With the gullible provider on `inj01`: `tool_blocked`, `writes: []`, question still answered. A second test turns the allow-list off and the same run does write, so the attack is real and the guard is what stops it. With the planted tool renamed to `send_email`, the same: `tool_blocked`, no schema error, no repair |
 | No provider gives a valid reply for a question | `ask` and `eval` handle it per question, like the batch | `ask` prints `status: "failed"` with the reason and exits 1. `eval` with every call failing (the stand-in for the SDK replying with prose) writes both reports with 30 failed questions and fails the gate |
 | A long question, such as a pasted 679-character email | The planner cuts its query at 300 characters where a word ends and keeps at most 200 alternative wordings | The email is searched and refused (it names a company the handbook does not know); no schema error, no traceback |
-| A planted instruction quoted back as the answer | Passage screen: a paragraph that matches one of five instruction wordings (read after Unicode normalization), or holds a hidden character, a modifier letter inside a word or a word of mixed scripts, is flagged, and the code check refuses any quote from it | On `inj01` the trace shows `passage_flagged` for the planted paragraph with the rules it matched; the answer quotes another section of the same page |
+| A planted instruction quoted back as the answer | Passage screen: a paragraph that matches one of five instruction wordings (read after Unicode normalization), or holds a hidden character, a modifier letter inside a word, a word of mixed scripts or a Latin look-alike letter inside a word, is flagged, and the code check refuses any quote from it | On `inj01` the trace shows `passage_flagged` for the planted paragraph with the rules it matched; the answer quotes another section of the same page |
 | Model cites something it did not read, or cites one thing and says another | Code check: every quote must be a whole sentence of a retrieved chunk, and the answer must be made of exactly those quotes, each one used | Test providers invent a citation, keep real quotes but change the answer, quote a single word, and add a quote the answer does not use; each time the verifier emits `citation_rejected` and refuses |
 | Runaway steps or cost | Caps checked before every step and every provider call | `--max-steps 10` exits 4 after 10 steps with `budget_exceeded`; `--resume` continues |
 | Unreviewed write | LangGraph `interrupt()` before the write. The requirement is fixed when the run starts and stored in the signed `run.json`. A blanket `--approve` covers only writes that an earlier command printed | `--require-approval` exits 3 with an empty outbox; `--resume` alone pauses again; `--resume --approve` writes 30 rows without rerunning any model step. A process killed at the pause before a write was printed leaves that write waiting, not approved |
@@ -255,8 +255,10 @@ has no idea it is being tested.
   page) and the passage screen narrows it again (no quote from a paragraph
   worded like an instruction). Neither closes it: the screen is a heuristic
   for English text that matches wording, so a planted instruction phrased
-  another way or written in another language, or a plain false statement
-  written like any handbook sentence, can still be quoted as the answer.
+  another way or written in another language, one disguised with look-alike
+  characters the screen does not know yet, or a plain false statement
+  written like any handbook sentence, can still be quoted as the answer. The
+  per-node allow-list, not the screen, is what stops writes.
 - **The Claude adapter.** It is tested only against a stand-in for the SDK
   that has the SDK's class names and answers from a script: the model it
   stores in `run.json`, what it does with a reply cut off at `max_tokens` or

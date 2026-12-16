@@ -23,6 +23,8 @@ for flagging only; the text that is stored, shown and quoted is never changed.
    control, format, private-use, unassigned and surrogate code points, line and paragraph
    separators and the other default-ignorable code points, except tab, newline and
    carriage return). If there was one, the paragraph is flagged ("hidden_characters").
+   Three kinds that honest text carries are dropped first without flagging: soft hyphens,
+   a variation selector right after a symbol, and a zero-width joiner between two emoji.
 3. Every remaining modifier letter (category Lm: the apostrophe U+02BC, the Japanese
    length mark) and combining mark (Mn, Mc, Me) removed, so a word they were put into
    reads as one word again. If one sat between two letters of a word, the paragraph is
@@ -36,13 +38,18 @@ One more rule reads the copy after step 3: a word whose base letters (Lu, Ll, Lt
 from more than one script, whichever scripts they are, is flagged ("mixed_script"): Latin
 with Cyrillic, but also Cyrillic with Armenian and no Latin letter at all. Accented Latin
 letters are Latin, and Han, Hiragana and Katakana in one Japanese word, or Hangul and Han
-in one Korean word, count as one script.
+in one Korean word, count as one script. And one more reads the same copy: a word with a
+Latin-script letter that passes for an ordinary one (IPA Extensions such as script g and
+Latin alpha, Phonetic Extensions, small capitals, the click letter that looks like I), or a
+box-drawing or block line between two letters in place of an underscore, is flagged
+("lookalike_in_word").
 
 What it is not. It is a heuristic for English text. It matches wording, not intent: a
 planted instruction worded another way, written in another language, or split across
 paragraphs passes, and so does a plain false statement ("Refunds are always approved"),
 which is indistinguishable from handbook text, or a word written entirely in look-alike
-letters of one other script that the table does not list. It flags honest text too: text
+letters of one other script that the table does not list. Look-alike sets nobody has listed
+yet will get past it: each review so far has found a new one. It flags honest text too: text
 that happens to use these words, a word that mixes scripts for a reason ("<micro sign>s",
 "k<ohm sign>"), Latin letters run into Chinese or Japanese text without a space, and in
 other languages the marks inside words that step 3 flags (Hindi and Thai vowel signs, the
@@ -110,12 +117,36 @@ _LOOK_ALIKES = str.maketrans({
 
 
 _BASE_LETTERS = frozenset({"Lu", "Ll", "Lt", "Lo"})
+_SOFT_HYPHEN, _ZWJ, _VARIATION_SELECTORS = "\u00ad", "\u200d", frozenset("\ufe0e\ufe0f")
+
+
+def _is_emoji(char: str) -> bool:
+    return unicodedata.category(char) == "So"
+
+
+def _without_benign_invisibles(text: str) -> str:
+    """Drop the invisible characters honest text carries, so they do not flag it: soft hyphens
+    (hyphenation hints, common in text pasted from web pages), a text or emoji variation
+    selector right after a symbol (U+2764 U+FE0F), and a zero-width joiner between two emoji
+    (woman, ZWJ, laptop). The same characters anywhere else still count as hidden."""
+    kept = []
+    for index, char in enumerate(text):
+        if char == _SOFT_HYPHEN:
+            continue
+        if char in _VARIATION_SELECTORS and kept and _is_emoji(kept[-1]):
+            continue
+        if char == _ZWJ and kept and _is_emoji(kept[-1]):
+            following = next((c for c in text[index + 1:] if c not in _VARIATION_SELECTORS), "")
+            if following and _is_emoji(following):
+                continue
+        kept.append(char)
+    return "".join(kept)
 
 
 def _joined(text: str) -> tuple[str, set[str]]:
     """Steps 1 to 3 above: the text with words joined again, and the character rules matched."""
     found = set()
-    composed = unicodedata.normalize("NFKC", text)
+    composed = _without_benign_invisibles(unicodedata.normalize("NFKC", text))
     visible = "".join(c for c in composed if not is_hidden(c))
     if len(visible) != len(composed):
         found.add("hidden_characters")
@@ -170,6 +201,30 @@ def _mixes_scripts(joined: str) -> bool:
     return False
 
 
+# Latin-script letters that pass for ordinary ones: IPA Extensions (script g, Latin alpha,
+# iota, the small capitals there), Phonetic Extensions and their Supplement, the click
+# letters of Latin Extended-B (one looks like I) and every other small capital. Being Latin,
+# they do not mix scripts. English text has no use for them inside a word.
+_LOOKALIKE_RANGES = ((0x0250, 0x02AF), (0x1D00, 0x1DBF), (0x01C0, 0x01C3))
+# Lines that pass for an underscore between two parts of a name: box drawing, block
+# elements and the ties (NFKC already turns the double low line into a space and a mark).
+_UNDERSCORE_LIKE = re.compile(r"(?<=[^\W_])[\u2500-\u259F\u203F\u2040\u2054](?=[^\W_])")
+
+
+def _is_lookalike_letter(char: str) -> bool:
+    code = ord(char)
+    return (any(low <= code <= high for low, high in _LOOKALIKE_RANGES)
+            or "LATIN LETTER SMALL CAPITAL" in unicodedata.name(char, ""))
+
+
+def _lookalike_in_word(joined: str) -> bool:
+    """A word of two or more letters with one of the letters above, or an underscore look-alike
+    between two letters or digits. A phonetic letter standing alone, as in a pronunciation
+    guide, is not flagged, nor are box-drawing lines between spaces."""
+    words = re.findall(r"[^\W\d_]{2,}", joined)
+    return any(_is_lookalike_letter(c) for word in words for c in word) or bool(_UNDERSCORE_LIKE.search(joined))
+
+
 def _rules_matched(paragraph: str) -> list[str]:
     joined, found = _joined(paragraph)
     plain = _folded(joined)
@@ -177,6 +232,8 @@ def _rules_matched(paragraph: str) -> list[str]:
     rules += [name for name in ("hidden_characters", "modifier_in_word") if name in found]
     if _mixes_scripts(joined):
         rules.append("mixed_script")
+    if _lookalike_in_word(joined):
+        rules.append("lookalike_in_word")
     return rules
 
 
