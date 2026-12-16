@@ -5,8 +5,10 @@ attributes: the client, messages.create, the response's content blocks and stop_
 and the HTTP errors with status_code and response.headers. It never opens a connection.
 
 STUB_MODE picks the reply: prose (default: text that is not JSON), json (the text in
-STUB_TEXT), max_tokens, refusal, ratelimit (HTTP 429 with retry-after 20), 400, 404, 500,
-timeout. STUB_LOG, if set, names a file that gets one JSON line per request.
+STUB_TEXT), max_tokens, refusal, ratelimit (HTTP 429 with retry-after 20), ratelimit_ms
+(HTTP 429 with retry-after-ms 1500 and retry-after 20), 400, 404, 500, timeout,
+badresponse (APIResponseValidationError: a reply the SDK could not parse), apierror (a bare
+APIError). STUB_LOG, if set, names a file that gets one JSON line per request.
 """
 import json
 import os
@@ -19,6 +21,12 @@ class APIError(Exception):
 
 class APIConnectionError(APIError):
     pass
+
+
+class APIResponseValidationError(APIError):
+    def __init__(self, message: str, *, response=None, body=None):
+        super().__init__(message)
+        self.response, self.body = response, body
 
 
 class APITimeoutError(APIConnectionError):
@@ -65,6 +73,13 @@ class _Messages:
         mode = os.environ.get("STUB_MODE", "prose")
         if mode == "ratelimit":
             raise _status(RateLimitError, 429, "rate_limit_error", {"retry-after": "20"})
+        if mode == "ratelimit_ms":
+            raise _status(RateLimitError, 429, "rate_limit_error", {"retry-after-ms": "1500", "retry-after": "20"})
+        if mode == "badresponse":
+            raise APIResponseValidationError("Data returned by API invalid for expected schema.",
+                                             response=_Response(200, {}))
+        if mode == "apierror":
+            raise APIError("something the SDK did not expect")
         if mode == "400":
             raise _status(BadRequestError, 400, "invalid_request_error")
         if mode == "404":

@@ -66,7 +66,7 @@ def test_max_tokens_is_set_with_room_for_thinking(claude, tmp_path, monkeypatch)
     tracer = MemoryTracer()
     assert plan(claude(), tracer).tool_call.args["query"] == "refund"
     assert tracer.names() == []
-    assert requests_made(tmp_path) == [{"model": "claude-opus-5-5", "max_tokens": 16000}]
+    assert requests_made(tmp_path) == [{"model": "claude-opus-5-5", "max_tokens": 4096}]
 
 
 @pytest.mark.parametrize("mode, problem", [("max_tokens", "cut off at max_tokens"),
@@ -156,3 +156,34 @@ def test_the_provider_refuses_to_start_without_a_key(monkeypatch):
     from ragdemo.providers.claude import ClaudeProvider
     with pytest.raises(ProviderConfigError, match="ANTHROPIC_API_KEY"):
         ClaudeProvider()
+
+
+def test_one_attempt_cannot_wait_longer_than_30_seconds(claude):
+    """No streaming, so the reply arrives in one piece at the end: the client timeout bounds
+    an attempt, and max_tokens is small enough for a reply to fit in it most of the time."""
+    from ragdemo.providers import claude as module
+    provider = claude()
+    assert provider._client.options["timeout"] <= 30 and provider._client.options["max_retries"] == 0
+    assert module.MAX_TOKENS <= 4096
+
+
+@pytest.mark.parametrize("mode", ["badresponse", "apierror"])
+def test_any_other_sdk_error_goes_to_the_fallback_without_a_traceback(claude, monkeypatch, mode):
+    monkeypatch.setenv("STUB_MODE", mode)
+    tracer = MemoryTracer()
+    plan(claude(), tracer)
+    assert tracer.names() == ["fallback"]
+
+
+def test_retry_after_ms_is_read_before_retry_after(claude, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "ratelimit_ms")
+    tracer = MemoryTracer()
+    plan(claude(), tracer)
+    first, second = [row["backoff_s"] for row in tracer.rows if row["event"] == "retry"]
+    assert first == 1.5 and second >= 1.5  # never shorter than asked; 20 s from retry-after would be longer
+
+
+def test_an_unparsable_reply_in_a_batch_ends_without_a_traceback(tmp_path):
+    proc = stub_cli(tmp_path, "run", "--dir", tmp_path / "run", "--provider", "claude", "--max-steps", "8",
+                    STUB_MODE="badresponse")
+    assert proc.returncode == BUDGET and "Traceback" not in proc.stderr
