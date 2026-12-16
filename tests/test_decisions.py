@@ -503,3 +503,18 @@ def test_conflicting_named_decision_is_refused_before_anything_else_is_decided(s
     with pytest.raises(UsageError):
         resume(s6, approve=["q01", "q02"])
     assert rows(s6) == [] and "approval_granted" not in names(s6, "q02")
+
+
+def test_the_approval_hash_covers_who_answered():
+    """answered_by is shown in the waiting line and written in the row, so an approval of an
+    answer from one provider must not release the same text labelled as another's."""
+    payload = {"qid": "q01", "key": "k", "question": "q?", "status": "answered", "answer": "a",
+               "citations": [], "answered_by": {"answerer": "scripted-fallback"}}
+    relabelled = {**payload, "answered_by": {"answerer": "claude/claude-opus-5-5"}}
+    assert payload_hash(payload) != payload_hash(relabelled)
+
+
+def test_the_approval_hash_covers_every_field_of_the_row():
+    from ragdemo.decisions import SHOWN_FIELDS
+    row_fields = {"id", "status", "answer", "citations", "answered_by"}  # graph.py, the outbox node
+    assert {"qid" if name == "id" else name for name in row_fields} <= set(SHOWN_FIELDS)

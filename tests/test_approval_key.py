@@ -25,7 +25,7 @@ from ragdemo.decisions import Decisions, os_user, sign
 from ragdemo.errors import DamagedRun
 
 OK, USAGE, PAUSED, DAMAGED = 0, 2, 3, 5
-SHOWN_FIELDS = ("qid", "key", "question", "status", "answer", "citations")
+SHOWN_FIELDS = ("qid", "key", "question", "status", "answer", "citations", "answered_by")
 
 
 @pytest.fixture

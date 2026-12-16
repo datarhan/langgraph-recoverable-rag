@@ -375,7 +375,8 @@ when a crash lands between the write and the checkpoint.
 
 **Approval is bound to the content.** A paused write shows the reviewer the
 question, the status, the answer and the citations, on stderr and in the
-`approval_required` event:
+`approval_required` event (which also carries `answered_by`; the waiting line
+adds "(fallback provider: ...)" when the fallback answered):
 
 ```
 waiting q01 "How long does the free trial last?" answered [free-trial] The free trial lasts 14 days.
@@ -385,7 +386,8 @@ The question is printed as a JSON string, so a quote inside it cannot make the
 rest of it read as the status or the answer.
 
 A decision is appended to `decisions.jsonl` with `payload_sha256`, a SHA-256 of
-exactly those fields plus the question id and the key, before the outbox node
+exactly those fields plus the question id, the key and `answered_by` (every
+field of the row the node would write), before the outbox node
 is resumed. The node writes only if the file holds an approval for the content
 it is about to write. An approval counts only for content that a `shown`
 record, written after the `waiting` line was printed, says an earlier command

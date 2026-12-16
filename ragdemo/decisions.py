@@ -12,7 +12,7 @@ and for each decision a "decision" record, with "decision": "approved" or "rejec
 "decided_at" and "decided_by" in place of "shown_at" and "shown_by".
 
 `payload_sha256` is the SHA-256 of exactly what the reviewer was shown: qid, key, question,
-status, answer and citations. `mac` is an HMAC-SHA256 over every other field of the record
+status, answer, citations and answered_by (every field of the row that would be written). `mac` is an HMAC-SHA256 over every other field of the record
 (JSON with sorted keys), made with the approval key, which lives outside the run folder
 (approval_key.py). `decided_at` (UTC) and `decided_by` (the OS user) are under the MAC
 too. Knowing a write's key and the hash of its content, which the trace shows, is not
@@ -67,7 +67,7 @@ from ragdemo.jsonl import append_line, cut_off, load_jsonl
 from ragdemo.runhead import SignedRun
 
 APPROVED, REJECTED = "approved", "rejected"
-SHOWN_FIELDS = ("qid", "key", "question", "status", "answer", "citations")
+SHOWN_FIELDS = ("qid", "key", "question", "status", "answer", "citations", "answered_by")
 VERSION = 2
 _COMMON = frozenset({"v", "seq", "prev", "kind", "run_id", "instance", "qid", "key", "payload_sha256",
                      "decision", "key_id", "mac"})
