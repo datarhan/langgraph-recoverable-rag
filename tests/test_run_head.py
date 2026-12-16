@@ -272,3 +272,26 @@ def test_a_crash_after_run_json_was_saved_before_the_head_moved_is_repaired(cli,
                               "--approve"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert resumed.returncode == OK, resumed.stderr
     assert head(paused)["run_json_mac"] == json.loads((paused / "run.json").read_text())["mac"]
+
+
+# --- key_id is a field of the signed file, not a reason to look for another key ------------------
+
+def test_a_tampered_key_id_in_run_json_is_damage(cli, paused):
+    stored = json.loads((paused / "run.json").read_text())
+    stored["key_id"] = "0" * len(stored["key_id"])
+    (paused / "run.json").write_text(json.dumps(stored, indent=2) + "\n")
+    before = snapshot(paused)
+    proc = cli("run", "--dir", paused, "--resume", "--approve")
+    assert proc.returncode == DAMAGED and "does not carry a valid signature" in proc.stderr
+    assert "Traceback" not in proc.stderr and snapshot(paused) == before and rows(paused) == []
+
+
+def test_a_resume_with_another_key_file_says_so(paused, tmp_path):
+    other = tmp_path / "other-key" / "approval.key"
+    other.parent.mkdir(mode=0o700)
+    other.write_bytes(os.urandom(32))
+    os.chmod(other, 0o600)
+    before = snapshot_without_head(paused)
+    proc = run_with_env(paused, KEY_FILE_ENV, str(other))
+    assert proc.returncode == USAGE and "signed with another approval key" in proc.stderr
+    assert snapshot_without_head(paused) == before

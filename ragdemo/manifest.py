@@ -42,7 +42,7 @@ import ragdemo
 from ragdemo.approval_key import KEY_FILE_ENV, ApprovalKeyError, key_id
 from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.paths import CORPUS_DIR, GLOSSARY
-from ragdemo.runhead import RunHead, SignedRun
+from ragdemo.runhead import RunHead, SignedRun, has_head
 
 DATA_INPUTS = ("corpus", "questions", "glossary")
 LIBRARIES = ("langgraph", "langgraph-checkpoint", "langgraph-checkpoint-sqlite")
@@ -142,12 +142,15 @@ def verify(folder: Path, stored: dict, key: bytes, key_path: Path) -> SignedRun:
     """Check the signature of run.json and that it is the version the run's head names.
     Writes nothing; a head one version behind is marked for repair (runhead.py)."""
     path = Path(folder) / "run.json"
-    if stored.get("key_id") != key_id(key):
-        raise ApprovalKeyError(f"{path} was signed with another approval key (id {stored.get('key_id')}), not "
-                               f"the key at {key_path} (id {key_id(key)}). Set {KEY_FILE_ENV} to the key "
-                               "file this run was started with")
     mac = stored["mac"]
     if not isinstance(mac, str) or not _MAC.fullmatch(mac) or not hmac.compare_digest(mac, sign(key, stored)):
+        # key_id is under the signature too. It points at another key only when this key has no
+        # head for the folder either; with a head here, the run was started with this key and
+        # the file was changed.
+        if stored.get("key_id") != key_id(key) and not has_head(key_path, folder):
+            raise ApprovalKeyError(f"{path} was signed with another approval key (id {stored.get('key_id')}), "
+                                   f"not the key at {key_path} (id {key_id(key)}). Set {KEY_FILE_ENV} to the "
+                                   "key file this run was started with")
         raise DamagedRun(f"{path} does not carry a valid signature: it was changed after ragdemo wrote it. "
                          "Nothing was changed; start a new run in another --dir.")
     if set(stored) != FIELDS:
