@@ -1,4 +1,6 @@
 """The LangGraph StateGraph: planner -> retriever -> answerer -> verifier [-> outbox]."""
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, TypedDict
 
@@ -200,11 +202,14 @@ def _missing_entities(question: str, cited: tuple, glossary: Glossary, unknown=(
     """Names in the question that the cited chunks never mention, under any wording the
     glossary knows. An answer about the Team plan is not an answer about an "Enterprise" plan,
     however many other words match."""
-    grams = set()
+    grams, texts = set(), []
     for chunk in cited:
-        grams |= glossary.grams(f"{chunk['title']} {chunk['heading']} {chunk['text']}")
+        text = f"{chunk['title']} {chunk['heading']} {chunk['text']}"
+        grams |= glossary.grams(text)
+        texts.append(unicodedata.normalize("NFKC", text).casefold())
     return [name for name in entities(question, unknown)
-            if not glossary.concept((stem(name.lower()),)).found_in(grams)]
+            if not glossary.concept((stem(name.lower()),)).found_in(grams)
+            and not any(re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", text) for text in texts)]
 
 
 def _citation_problem(draft: AnswerOut, retrieved: list[dict]) -> str | None:

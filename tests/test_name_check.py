@@ -26,6 +26,27 @@ def test_unknown_name_that_opens_a_sentence_or_clause_is_refused(deps, question)
     assert result["citations"] == []
 
 
+@pytest.mark.parametrize("question", [
+    "How much does the \u00c9lite plan cost per month?",                      # starts with an accented letter
+    "Does the \u00d8resund plan include invoices?",
+    "How much does the \u0415nterprise plan cost per month?",                 # a Cyrillic capital E
+    "How much does the \uff25\uff4e\uff54\uff45\uff52\uff50\uff52\uff49\uff53\uff45 plan cost per month?",  # full-width
+])
+def test_a_name_that_starts_with_a_letter_outside_ascii_is_refused(deps, question):
+    result = answer_question(deps, "t", question)
+    assert result["status"] == "refused" and result["refusal_reason"] == "entity_not_in_evidence"
+
+
+def test_a_name_outside_ascii_that_the_cited_text_does_mention_is_not_a_reason_to_refuse():
+    from ragdemo.glossary import load_glossary
+    from ragdemo.graph import _missing_entities
+
+    cited = ({"title": "Offices", "heading": "Europe", "text": "The Z\u00fcrich office sends the invoices."},)
+    question = "Which office in Z\u00fcrich sends the invoices, and the \u00c9lite one?"
+    assert entities(question, ()) == ["Z\u00fcrich", "\u00c9lite"]
+    assert _missing_entities(question, cited, load_glossary()) == ["\u00c9lite"]
+
+
 @pytest.mark.parametrize("question, must_contain", [
     ("Tell me how long the free trial lasts.", "14 days"),            # an ordinary verb opens the sentence
     ("Team plan: how much does it cost per month?", "39 USD"),        # a name the handbook does use

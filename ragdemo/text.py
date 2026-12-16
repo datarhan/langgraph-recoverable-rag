@@ -48,7 +48,7 @@ def words(text: str) -> list[str]:
     return _WORD.findall(text.lower())
 
 
-_CASED_WORD = re.compile(r"[A-Za-z0-9]+")
+_CASED_WORD = re.compile(r"[^\W_]+")  # letters and digits of any script
 PRODUCT_NAME = "Fennick"
 
 
@@ -73,11 +73,16 @@ def entities(question: str, unknown=()) -> list[str]:
     - the next word is not a function word. "Enterprise plan: ..." labels something;
       "Tell me ...", "Explain how ..." open an ordinary sentence.
 
+    Words are read after Unicode normalization (NFKC), in any script: "the Élite plan" and a
+    Cyrillic "Е" at the start of "Еnterprise" count. The index reads ASCII words only, so a
+    clause-initial word with other letters counts as one the handbook has no word for.
+
     Misses, by construction: names typed in lower case, and a clause-initial name followed
     by a function word ("Enterprise is how much?").
     """
     unknown = set(unknown)
     found = []
+    question = unicodedata.normalize("NFKC", question)
     matches = list(_CASED_WORD.finditer(question))
     for position, match in enumerate(matches):
         word, lower = match.group(), match.group().lower()
@@ -87,7 +92,8 @@ def entities(question: str, unknown=()) -> list[str]:
             _CLAUSE_BREAK.search(question[matches[position - 1].end():match.start()]))
         if starts_clause:
             following = matches[position + 1].group().lower() if position + 1 < len(matches) else None
-            if lower in GREETINGS or stem(lower) not in unknown or following in STOPWORDS:
+            known = lower.isascii() and stem(lower) not in unknown
+            if lower in GREETINGS or known or following in STOPWORDS:
                 continue
         found.append(word)
     return found

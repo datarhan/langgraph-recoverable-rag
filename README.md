@@ -604,8 +604,11 @@ tests/              pytest suite; writes only under pytest's temp folders
   that leaves unproven.
 - Rephrased questions mostly do not work: on the held-out set 6 of 28 were answered from
   the right page, 20 refused and 2 answered from a wrong page.
-- The name check only sees capitalised words. "enterprise plan" in lower case
-  is caught, if at all, by the weaker unknown-word weighting. At the start of
+- The name check only sees capitalised words (of any script, after Unicode
+  normalization). "enterprise plan" in lower case is caught, if at all, by the
+  weaker unknown-word weighting. The index reads ASCII words only, so a name
+  with other letters is found in the cited text by an exact match, not under
+  the glossary's other wordings. At the start of
   a clause it cannot tell a name from an ordinary word the handbook never
   uses, and it errs towards refusing: "Quick question: how long does the free
   trial last?" is refused.
