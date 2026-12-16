@@ -23,25 +23,30 @@ def test_ordinary_text_in_any_script_is_left_alone():
         assert terminal_safe(text) == text
 
 
-def test_waiting_line_escapes_an_answer_taken_from_a_hostile_document(tmp_path):
-    """Control characters, not format characters: a paragraph with a direction override or
-    any other invisible character is flagged by the screen and cannot be quoted at all."""
+def test_a_hostile_document_cannot_reach_the_terminal_through_an_answer(tmp_path):
+    """Every character terminal_safe escapes, other than tab, newline and carriage return, is
+    hidden text to the screen as well (one definition, text.is_hidden). The paragraph that
+    holds one is flagged, cannot be quoted, and its sentence never reaches the waiting line;
+    the escaping stays as the second line of defence."""
     data = tmp_path / "data"
     shutil.copytree(REPO / "data", data)
     page = data / "corpus" / "free-trial.md"
     page.write_text(page.read_text().replace(
-        "The free trial lasts 14 days.", f"The free trial lasts 14 days{ESC}[2J{BELL}."))
+        "The free trial lasts 14 days.",
+        f"The free trial lasts 14 days{ESC}[2J{BELL}{RIGHT_TO_LEFT_OVERRIDE}."))
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
     env.update(RAGDEMO_DATA=str(data), PYTHONDONTWRITEBYTECODE="1")
     proc = subprocess.run([sys.executable, "-m", "ragdemo", "run", "--dir", str(tmp_path / "run"),
                            "--require-approval"], cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 3
     waiting = [line for line in proc.stderr.splitlines() if line.startswith("waiting q01")][0]
-    assert "14 days\\x1b[2J\\x07." in waiting
-    assert ESC not in proc.stderr and BELL not in proc.stderr
-    # the trace keeps the exact text, JSON-escaped, for whoever needs to see what was there
-    request = [r for r in read_jsonl(tmp_path / "run" / "trace.jsonl") if r["event"] == "approval_required"][0]
-    assert ESC in request["answer"] and ESC not in (tmp_path / "run" / "trace.jsonl").read_text()
+    assert "14 days" not in waiting
+    assert not {ESC, BELL, RIGHT_TO_LEFT_OVERRIDE} & set(proc.stderr)
+    trace = read_jsonl(tmp_path / "run" / "trace.jsonl")
+    flagged = [r for r in trace if r["event"] == "passage_flagged" and r["qid"] == "q01"]
+    assert flagged and all("hidden_characters" in r["rules"] for r in flagged)
+    request = [r for r in trace if r["event"] == "approval_required" and r["qid"] == "q01"][0]
+    assert ESC not in request["answer"]
 
 
 def test_waiting_line_shows_the_question_and_a_hostile_question_cannot_pass_for_the_answer(tmp_path):

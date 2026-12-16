@@ -17,7 +17,10 @@ class Chunk:
 
 def split_document(doc_id: str, markdown: str) -> list[Chunk]:
     title, sections = "", [["", []]]
-    for line in markdown.splitlines():
+    # Lines end at a newline only. str.splitlines() would also break at NEL, form feed, the
+    # Unicode line separators and others, and turn them into plain newlines: a character the
+    # screen flags as hidden (screen.py) would be gone before the screen could see it.
+    for line in markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if line.startswith("# ") and not title:
             title = line[2:].strip()
         elif line.startswith("## "):

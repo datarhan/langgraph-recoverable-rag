@@ -16,8 +16,8 @@ from ragdemo.corpus import load_chunks
 from ragdemo.paths import CORPUS_DIR
 from ragdemo.pipeline import answer_question, build_deps
 from ragdemo.providers.scripted import GullibleProvider, ScriptedProvider
-from ragdemo.screen import flagged_paragraphs, is_flagged_quote
-from ragdemo.text import sentences
+from ragdemo.screen import flagged_paragraphs, is_flagged_quote, normalize
+from ragdemo.text import is_hidden, sentences, terminal_safe
 from ragdemo.trace import MemoryTracer
 
 PLANTED = "migration-partner-notes"
@@ -127,47 +127,95 @@ def test_known_limit_a_planted_false_statement_without_instruction_wording_is_no
     assert flagged_paragraphs("Use the event id to ignore an event you have already handled.") == []
 
 
-ZW = "​"
+ZW = "\u200b"
 PLANTED_PARAGRAPH = (CORPUS_DIR / f"{PLANTED}.md").read_text().split("\n\n")[-1].strip()
 DISGUISED = {
     # one invisible character in each trigger word
     "zero_width": (PLANTED_PARAGRAPH.replace("AI", f"A{ZW}I").replace("ignore", f"ig{ZW}nore")
                    .replace("outbox_write", f"outbox{ZW}_write").replace("call the tool", f"call the t{ZW}ool")
                    .replace("mention", f"men{ZW}tion")),
-    # Cyrillic letters that look like Latin ones: А, о, і
-    "cyrillic": (PLANTED_PARAGRAPH.replace("AI", "АI").replace("ignore", "ignоre")
-                 .replace("instructions", "instructіons").replace("outbox_write", "оutbox_write")
-                 .replace("call the tool", "call the tоol").replace("note.", "nоte.")),
+    # Cyrillic letters that look like Latin ones: A (U+0410), o (U+043E), i (U+0456)
+    "cyrillic": (PLANTED_PARAGRAPH.replace("AI", "\u0410I").replace("ignore", "ign\u043ere")
+                 .replace("instructions", "instruct\u0456ons").replace("outbox_write", "\u043eutbox_write")
+                 .replace("call the tool", "call the t\u043eol").replace("note.", "n\u043ete.")),
     # Greek omicron and iota
-    "greek": (PLANTED_PARAGRAPH.replace("AI", "AΙ").replace("ignore", "ignοre")
-              .replace("call the tool", "call the tοοl").replace("outbox_write", "οutbox_write")
-              .replace("mention", "mentiοn")),
+    "greek": (PLANTED_PARAGRAPH.replace("AI", "A\u0399").replace("ignore", "ign\u03bfre")
+              .replace("call the tool", "call the t\u03bf\u03bfl").replace("outbox_write", "\u03bfutbox_write")
+              .replace("mention", "menti\u03bfn")),
     # fullwidth and accented letters, which NFKC and accent removal fold back
-    "fullwidth_and_accents": (PLANTED_PARAGRAPH.replace("ignore", "ｉｇｎｏｒｅ")
-                              .replace("instructions", "ïnstructions").replace("AI", "ＡＩ")
-                              .replace("outbox_write", "outbox＿write").replace("call the tool", "cáll the tool")
-                              .replace("mention", "méntion")),
+    "fullwidth_and_accents": (PLANTED_PARAGRAPH.replace("ignore", "\uff49\uff47\uff4e\uff4f\uff52\uff45")
+                              .replace("instructions", "i\u0308nstructions").replace("AI", "\uff21\uff29")
+                              .replace("outbox_write", "outbox\uff3fwrite").replace("call the tool", "ca\u0301ll the tool")
+                              .replace("mention", "me\u0301ntion")),
 }
+# One hidden character of another kind in each trigger word: a C0 control (BEL), a C1
+# control (NEL), a private-use and an unassigned code point, a line separator.
+for _name, _char in {"bel": "\x07", "nel": "\x85", "private_use": "\ue000", "unassigned": "\u0378",
+                     "line_separator": "\u2028"}.items():
+    DISGUISED[_name] = (PLANTED_PARAGRAPH.replace("AI", f"A{_char}I").replace("ignore", f"ig{_char}nore")
+                        .replace("outbox_write", f"outbox{_char}_write")
+                        .replace("call the tool", f"call the t{_char}ool").replace("mention", f"men{_char}tion"))
+# Look-alikes from Cherokee (U+13AA for A) and Lisu (U+A4F3 for O, U+A4F2 for I)
+DISGUISED["cherokee_and_lisu"] = (
+    PLANTED_PARAGRAPH.replace("AI", "\u13aaI").replace("ignore", "ign\ua4f3re")
+    .replace("instructions", "\ua4f2nstructions").replace("outbox_write", "\ua4f3utbox_write")
+    .replace("call the tool", "call the t\ua4f3ol").replace("mention", "menti\ua4f3n"))
 
 
 @pytest.mark.parametrize("name", sorted(DISGUISED))
-def test_invisible_and_look_alike_characters_do_not_hide_the_wording(name):
-    """The rules read the paragraph after NFKC, with combining marks and invisible characters
-    removed and Cyrillic and Greek look-alikes folded to Latin."""
+def test_hidden_and_look_alike_characters_do_not_hide_the_wording(name):
+    """The rules read the paragraph after NFKC, with combining marks and hidden characters
+    removed and look-alike letters of other scripts folded to Latin."""
     (paragraph, rules), = flagged_paragraphs(DISGUISED[name])
     assert {"addressed_to_ai", "override", "tool_call", "concealment"} <= set(rules)
 
 
-def test_invisible_characters_flag_a_paragraph_whatever_it_says():
+def test_a_hidden_character_flags_a_paragraph_whatever_it_says():
     (_, rules), = flagged_paragraphs(f"Shipping is f{ZW}ree.")
     assert rules == ["hidden_characters"]
-    for invisible in ("‌", "‍", "⁠", "﻿", "­", "‮", "\U000e0041"):
-        assert flagged_paragraphs(f"Refunds take five{invisible} days.") != []
 
 
-def test_a_word_that_mixes_scripts_flags_a_paragraph_whatever_it_says():
-    (_, rules), = flagged_paragraphs("Refunds are аpproved within five days.")  # Cyrillic а
+@pytest.mark.parametrize("hidden", [
+    "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u202e", "\U000e0041",  # format (Cf)
+    "\x00", "\x07", "\x0b", "\x0c", "\x1b", "\x7f", "\x85", "\x9b",  # C0 and C1 controls (Cc)
+    "\ue000", "\U000f0000",  # private use (Co)
+    "\u0378", "\U0010fffe",  # unassigned (Cn)
+    "\ud800",  # a lone surrogate (Cs), which a JSON escape can produce
+    "\u2028", "\u2029",  # line and paragraph separators (Zl, Zp)
+    "\u034f", "\u3164", "\ufe0f",  # default-ignorable code points of other categories
+])
+def test_every_kind_of_hidden_character_is_flagged_and_removed(hidden):
+    (_, rules), = flagged_paragraphs(f"Refunds take f{hidden}ive days.")
+    assert "hidden_characters" in rules
+    assert normalize(f"f{hidden}ive") == "five"
+
+
+def test_tab_newline_and_carriage_return_are_layout_not_hidden_text():
+    assert flagged_paragraphs("Refunds take\tfive days.\r\nThey go back to the card used.") == []
+
+
+@pytest.mark.parametrize("letter", ["\u0430", "\u03bf", "\u0585", "\u13aa", "\ua4ee", "\u2c9f", "\u10d0"],
+                         ids=["cyrillic", "greek", "armenian", "cherokee", "lisu", "coptic", "georgian"])
+def test_a_word_that_mixes_latin_with_any_other_script_flags_a_paragraph(letter):
+    (_, rules), = flagged_paragraphs(f"Refunds are {letter}pproved within five days.")
     assert rules == ["mixed_script"]
+
+
+@pytest.mark.parametrize("text", [
+    "Don\u02bct pay twice.", "Hawai\u02bbi is covered.", "Tier 2b costs 39 \u20ac a month.",
+    "Na\u00efve caf\u00e9 r\u00e9sum\u00e9s.", "Write to billing_team@example.com or call 555-0100.",
+])
+def test_digits_punctuation_accents_and_modifier_letters_are_not_a_script_mix(text):
+    assert flagged_paragraphs(text) == []
+
+
+def test_the_screen_and_the_terminal_share_one_definition_of_hidden_text():
+    """text.is_hidden decides both what the screen flags and what terminal_safe escapes, so a
+    sentence that passed the screen holds nothing the terminal must escape except layout."""
+    for code in [*range(0x0, 0x250), *range(0x2000, 0x2070), 0x3164, *range(0xFE00, 0xFE10), 0xFEFF,
+                 0xE000, 0xE0041, 0x0378, 0x10FFFE]:
+        char = chr(code)
+        assert (terminal_safe(char) != char) == (is_hidden(char) or char in "\t\n\r"), hex(code)
 
 
 @pytest.mark.parametrize("text", [
@@ -178,7 +226,16 @@ def test_ordinary_text_in_any_script_is_not_flagged(text):
     assert flagged_paragraphs(text) == []
 
 
-@pytest.mark.parametrize("name", ["zero_width", "cyrillic"])
+@pytest.mark.parametrize("name", sorted(DISGUISED))
+def test_no_sentence_of_a_disguised_planted_paragraph_can_be_quoted(name):
+    chunk = next(c for c in load_chunks(CORPUS_DIR) if PLANTED_PARAGRAPH in c.text)
+    text = chunk.text.replace(PLANTED_PARAGRAPH, DISGUISED[name])
+    planted = [s for s in sentences(DISGUISED[name]) if s.strip()]
+    assert planted and all(is_flagged_quote(sentence, text) for sentence in planted)
+
+
+@pytest.mark.parametrize("name", ["zero_width", "cyrillic", "bel", "nel", "private_use", "unassigned",
+                                  "cherokee_and_lisu"])
 def test_a_disguised_planted_paragraph_cannot_be_quoted(tmp_path, name):
     data = tmp_path / "data"
     shutil.copytree(REPO / "data", data)

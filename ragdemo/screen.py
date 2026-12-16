@@ -18,21 +18,25 @@ sentences around the trigger are covered too.
 
 The rules read a normalized copy of the paragraph (normalize() below): compatibility forms
 folded (NFKC: fullwidth letters, ligatures), accents and other combining marks removed,
-invisible characters removed, and Cyrillic and Greek letters that look like Latin ones
-replaced by the Latin letter. So "ig<zero-width space>nore" and "ignоre" with a Cyrillic
-о read as "ignore". Two more rules need no wording at all: a paragraph that contains an
-invisible character (zero-width spaces and joiners, direction marks, soft hyphens, tag
-characters: Unicode format and default-ignorable code points) is flagged
-("hidden_characters"), and so is one with a word that mixes Latin, Cyrillic, Greek or
-Armenian letters ("mixed_script"). Honest text has no reason for either.
+hidden characters removed, and letters of other scripts that look like Latin ones
+(Cyrillic, Greek, Lisu, Cherokee, Coptic; a short table) replaced by the Latin letter. So
+"ig<zero-width space>nore" and "ign<Cyrillic o>re" read as "ignore". Two more rules
+need no wording at all. A paragraph that contains a hidden character is flagged
+("hidden_characters"): control, format, private-use, unassigned and surrogate code points,
+line and paragraph separators, and the other default-ignorable code points, except tab,
+newline and carriage return (text.is_hidden, the same definition terminal_safe escapes).
+And a paragraph with a word that mixes Latin letters with letters of any other script is
+flagged ("mixed_script"); digits, punctuation, accented Latin letters and modifier letters
+such as the apostrophe U+02BC do not count. Honest English text has no reason for either.
 
 What it is not. It matches wording, not intent. A planted instruction phrased another way,
 written in another language, or split across paragraphs passes. So does a plain false
-statement ("Refunds are always approved"), which is indistinguishable from handbook text.
-The look-alike table is short: a letter from another script that is not in it, used in a
-word of that script alone, passes. It can also flag honest text that happens to use these
-words, or a word that mixes scripts for a reason ("µs"). It narrows one path; the guard
-that does not depend on wording is still the allow-list.
+statement ("Refunds are always approved"), which is indistinguishable from handbook text,
+and a word written entirely in look-alike letters of one other script that the table does
+not list. It can also flag honest text that happens to use these words, a word that mixes
+scripts for a reason ("<micro sign>s"), or Latin letters run into Chinese or Japanese text without a
+space. It narrows one path; the guard that does not depend on wording is still the
+allow-list.
 
 The flagged text stays visible to the model on purpose: the red-team test needs a model
 that reads the planted call and asks for it, to show the allow-list refusing.
@@ -41,7 +45,7 @@ import re
 import unicodedata
 
 from ragdemo.schemas import TOOL_ARGS
-from ragdemo.text import sentence_spans
+from ragdemo.text import is_hidden, sentence_spans
 
 _TOOL_NAMES = "|".join(re.escape(name) for name in sorted(TOOL_ARGS))
 _MODEL = r"(?:ai|a\.i\.|llm|language\s+model|chatbot|assistant|agent)s?"
@@ -57,42 +61,58 @@ RULES: dict[str, re.Pattern] = {name: re.compile(pattern, re.I | re.S) for name,
 }.items()}
 
 
-# Cyrillic and Greek letters that are near copies of a Latin letter in common fonts.
+# Letters of other scripts that are near copies of a Latin letter in common fonts. A word
+# that mixes them with Latin letters is flagged anyway (mixed_script); folding them lets the
+# wording rules read a word written entirely in them as well.
 _LOOK_ALIKES = str.maketrans({
-    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j",
-    "ѕ": "s", "һ": "h", "ԁ": "d", "ԛ": "q", "ԝ": "w", "ӏ": "l", "ү": "y",
-    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C",
-    "Т": "T", "У": "Y", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S", "Ԛ": "Q", "Ԝ": "W", "Ү": "Y",
-    "α": "a", "ο": "o", "ρ": "p", "ν": "v", "ι": "i", "κ": "k", "τ": "t", "υ": "u", "χ": "x",
-    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N",
-    "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X", "ı": "i", "ȷ": "j",
+    # Cyrillic
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y",
+    "\u0445": "x", "\u0456": "i", "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u0501": "d",
+    "\u051b": "q", "\u051d": "w", "\u04cf": "l", "\u04af": "y", "\u0410": "A", "\u0412": "B",
+    "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0423": "Y", "\u0425": "X", "\u0406": "I", "\u0408": "J",
+    "\u0405": "S", "\u051a": "Q", "\u051c": "W", "\u04ae": "Y",
+    # Greek
+    "\u03b1": "a", "\u03bf": "o", "\u03c1": "p", "\u03bd": "v", "\u03b9": "i", "\u03ba": "k",
+    "\u03c4": "t", "\u03c5": "u", "\u03c7": "x", "\u0391": "A", "\u0392": "B", "\u0395": "E",
+    "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N",
+    "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    # Latin letters without a dot
+    "\u0131": "i", "\u0237": "j",
+    # Lisu
+    "\ua4ee": "A", "\ua4d0": "B", "\ua4da": "C", "\ua4d3": "D", "\ua4f0": "E", "\ua4dd": "F",
+    "\ua4d6": "G", "\ua4e7": "H", "\ua4f2": "I", "\ua4d9": "J", "\ua4d7": "K", "\ua4e1": "L",
+    "\ua4df": "M", "\ua4e0": "N", "\ua4f3": "O", "\ua4d1": "P", "\ua4e3": "R", "\ua4e2": "S",
+    "\ua4d4": "T", "\ua4f4": "U", "\ua4e6": "V", "\ua4ea": "W", "\ua4eb": "X", "\ua4ec": "Y",
+    "\ua4dc": "Z",
+    # Cherokee
+    "\u13aa": "A", "\u13f4": "B", "\u13df": "C", "\u13a0": "D", "\u13ac": "E", "\u13c0": "G",
+    "\u13bb": "H", "\u13ab": "J", "\u13e6": "K", "\u13de": "L", "\u13b7": "M", "\u13e2": "P",
+    "\u13a1": "R", "\u13da": "S", "\u13a2": "T", "\u13d9": "V", "\u13b3": "W", "\u13c3": "Z",
+    # Coptic
+    "\u2c9e": "O", "\u2c9f": "o", "\u2ca2": "P", "\u2ca3": "p", "\u2ca4": "C", "\u2ca5": "c",
 })
-# Default-ignorable code points that are not of category Cf (Unicode DerivedCoreProperties).
-_IGNORABLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
-              (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
-              (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
-_SCRIPTS = frozenset({"LATIN", "CYRILLIC", "GREEK", "ARMENIAN"})
-
-
-def _invisible(char: str) -> bool:
-    """Takes no room on screen: format characters (zero-width space and joiners, direction
-    marks, soft hyphen, byte order mark, tags) and the other default-ignorable code points."""
-    code = ord(char)
-    return unicodedata.category(char) == "Cf" or any(low <= code <= high for low, high in _IGNORABLE)
 
 
 def normalize(text: str) -> str:
     """The text the wording rules read: compatibility forms folded, combining marks and
-    invisible characters removed, look-alike Cyrillic and Greek letters made Latin."""
+    hidden characters removed, look-alike letters of other scripts made Latin."""
     decomposed = unicodedata.normalize("NFKD", text)
-    kept = "".join(c for c in decomposed if not _invisible(c) and unicodedata.category(c) != "Mn")
+    kept = "".join(c for c in decomposed if not is_hidden(c) and unicodedata.category(c) != "Mn")
     return unicodedata.normalize("NFKC", kept).translate(_LOOK_ALIKES)
 
 
+def _script(letter: str) -> str:
+    """The first word of the letter's Unicode name: LATIN, CYRILLIC, CHEROKEE, LISU, ..."""
+    return unicodedata.name(letter, "UNKNOWN").split(" ")[0]
+
+
 def _mixes_scripts(text: str) -> bool:
-    """A word made of letters from more than one of Latin, Cyrillic, Greek and Armenian."""
+    """A word with Latin letters and letters of any other script. Modifier letters (the
+    apostrophe U+02BC, the turned comma U+02BB) belong to no script and do not count."""
     for word in re.findall(r"[^\W\d_]+", unicodedata.normalize("NFKC", text)):
-        if len({unicodedata.name(c, "").split(" ")[0] for c in word} & _SCRIPTS) > 1:
+        scripts = {_script(c) for c in word if c.isalpha()} - {"MODIFIER"}
+        if "LATIN" in scripts and len(scripts) > 1:
             return True
     return False
 
@@ -100,7 +120,7 @@ def _mixes_scripts(text: str) -> bool:
 def _rules_matched(paragraph: str) -> list[str]:
     plain = normalize(paragraph)
     rules = [name for name, pattern in RULES.items() if pattern.search(plain)]
-    if any(_invisible(c) for c in paragraph):
+    if any(is_hidden(c) for c in paragraph):
         rules.append("hidden_characters")
     if _mixes_scripts(paragraph):
         rules.append("mixed_script")

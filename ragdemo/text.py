@@ -156,10 +156,32 @@ def sentences(text: str) -> list[str]:
     return [sentence for _, _, sentence in sentence_spans(text)]
 
 
+# What counts as hidden text. One definition for the screen over retrieved text (screen.py,
+# which flags a paragraph holding any of these and strips them before its wording rules
+# run) and for the terminal (terminal_safe below, which prints them as escapes), so the two
+# cannot drift apart. Control characters (ESC, BEL, NEL, ...), format characters (direction
+# overrides, zero-width spaces and joiners, soft hyphen, tags), surrogates, private-use and
+# unassigned code points, line and paragraph separators, and the default-ignorable code
+# points of other categories. Tab, newline and carriage return are layout, not hidden text.
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
+LAYOUT_CONTROLS = frozenset("\t\n\r")
+# Default-ignorable code points outside those categories (Unicode DerivedCoreProperties):
+# combining grapheme joiner, Hangul fillers, Khmer inherent vowels, Mongolian free variation
+# selectors, variation selectors, and the rest of the tag and variation-selector block.
+_DEFAULT_IGNORABLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+                      (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF))
+
+
+def is_hidden(char: str) -> bool:
+    """True for a character that has no visible form of its own (see above)."""
+    if char in LAYOUT_CONTROLS:
+        return False
+    code = ord(char)
+    return (unicodedata.category(char) in HIDDEN_CATEGORIES
+            or any(low <= code <= high for low, high in _DEFAULT_IGNORABLE))
+
+
 _SHORT_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
-# Control characters (ESC, BEL, ...), format characters (direction overrides, zero-width
-# marks), line and paragraph separators, surrogates, private-use and unassigned code points.
-_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
 def terminal_safe(text: str) -> str:
@@ -174,7 +196,7 @@ def terminal_safe(text: str) -> str:
     for char in text:
         if char in _SHORT_ESCAPES:
             out.append(_SHORT_ESCAPES[char])
-        elif unicodedata.category(char) in _UNSAFE_CATEGORIES:
+        elif is_hidden(char):
             code = ord(char)
             out.append(f"\\x{code:02x}" if code < 0x100 else
                        f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
