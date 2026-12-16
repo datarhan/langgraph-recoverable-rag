@@ -20,7 +20,8 @@ execution, not data tampering; that needs file permissions or signed records.
 """
 import logging
 import sqlite3
-from contextlib import contextmanager
+import uuid
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from langgraph.checkpoint.serde.event_hooks import register_serde_event_listener
@@ -40,6 +41,41 @@ ALLOWED_MSGPACK_MODULES = None  # None = LangGraph's built-in safe list only, no
 def strict_serializer() -> JsonPlusSerializer:
     return JsonPlusSerializer(pickle_fallback=False, allowed_json_modules=None,
                               allowed_msgpack_modules=ALLOWED_MSGPACK_MODULES)
+
+
+# 100-ns intervals between the UUID epoch (1582-10-15) and the Unix epoch (1970-01-01).
+_UUID_EPOCH_OFFSET = 0x01B21DD213814000
+
+
+def newest_checkpoint_ns(path: Path) -> int | None:
+    """When the newest checkpoint in the file was made, in ns since 1970, read from the ids.
+
+    LangGraph gives every checkpoint a version-6 UUID, which starts with the time it was
+    made, and takes the thread's newest checkpoint to be the one with the largest id. So a
+    checkpoint made while the clock is behind sorts before the ones it follows, and a later
+    read gets the older state back. None if the file has no checkpoints."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    try:
+        # A plain connection, not a read-only one: after a crash the newest checkpoints may
+        # still sit in the write-ahead log, which only a connection that may use it reads.
+        with closing(sqlite3.connect(path)) as db:
+            ids = [row[0] for row in db.execute("SELECT checkpoint_id FROM checkpoints")]
+    except sqlite3.Error:
+        return None  # no table yet, or a file the checks that follow will report
+    newest = None
+    for checkpoint_id in ids:
+        try:
+            number = uuid.UUID(str(checkpoint_id)).int
+        except ValueError:
+            continue
+        if (number >> 76) & 0xF != 6:
+            continue
+        stamp = ((number >> 80) << 12) | ((number >> 64) & 0x0FFF)
+        made_ns = (stamp - _UUID_EPOCH_OFFSET) * 100
+        newest = made_ns if newest is None else max(newest, made_ns)
+    return newest
 
 
 class Checkpoints:

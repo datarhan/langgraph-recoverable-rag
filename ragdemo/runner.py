@@ -1,13 +1,14 @@
 """Batch runs: one LangGraph thread per question, checkpointed in SQLite, resumable."""
 import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from langgraph.types import Command
 
 from ragdemo import manifest
 from ragdemo.budget import Budget, BudgetExceeded
-from ragdemo.checkpoints import open_checkpoints
+from ragdemo.checkpoints import newest_checkpoint_ns, open_checkpoints
 from ragdemo.errors import UsageError
 from ragdemo.decisions import APPROVED, REJECTED, payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
@@ -51,6 +52,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 report) -> int:
     accepted = None
     if resume:
+        _refuse_if_clock_is_behind(folder / "checkpoints.sqlite")
         stored, accepted = manifest.load_for_resume(folder, questions, provider_name, accept_code_change)
         provider = make_provider(stored["provider"])
         if stored["model"] != getattr(provider, "model", None):
@@ -169,14 +171,33 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 pending += 1
             elif after.values.get("written"):
                 completed += 1
+            elif _finished(after):
+                rejected += 1  # the thread ended without a write: the write was rejected
             else:
-                rejected += 1
+                # invoke returned, yet the thread is neither waiting nor at its end. That is a
+                # failure, never a rejection: --resume picks the thread up again.
+                tracer.emit("question_failed", qid=qid, error="the thread stopped before its end")
+                failed += 1
 
     if pending:
         tracer.emit("run_paused", pending=pending)
         return EXIT_APPROVAL
     tracer.emit("run_done", completed=completed, rejected=rejected, failed=failed)
     return EXIT_OK if failed == 0 else EXIT_INCOMPLETE
+
+
+def _refuse_if_clock_is_behind(path: Path) -> None:
+    """Stop a resume while the clock reads earlier than the newest checkpoint. Checkpoints
+    made now would sort before the ones they follow (see checkpoints.newest_checkpoint_ns),
+    so the run would read stale state back and misreport finished questions as unfinished."""
+    newest = newest_checkpoint_ns(path)
+    now = time.time_ns()
+    if newest is not None and now <= newest:
+        when = datetime.fromtimestamp(newest / 1e9, timezone.utc).isoformat(timespec="seconds")
+        raise UsageError(f"--resume refused: the clock reads {(newest - now) / 1e9:.0f} s earlier than the "
+                         f"newest checkpoint of this run ({when}). LangGraph orders checkpoints by the time "
+                         "in their ids, so a resume now would continue from stale state. Correct the clock, "
+                         "or wait until it has passed that time, then resume")
 
 
 def _decisions(approve, reject, questions):
@@ -213,7 +234,11 @@ def _waiting_line(payload: dict) -> str:
 
 
 def _finished(snapshot) -> bool:
-    return bool(snapshot.values) and not snapshot.next
+    """The thread reached its end. LangGraph saves a node's output before the checkpoint
+    that follows it; a process killed in between leaves `next` empty while `tasks` still
+    lists the node with its saved output. Such a thread is not finished: invoke(None)
+    applies the saved output and carries on."""
+    return bool(snapshot.values) and not snapshot.next and not snapshot.tasks
 
 
 def _next_input(snapshot, row: dict, decision: str | None):
