@@ -41,6 +41,7 @@ from pathlib import Path
 import ragdemo
 from ragdemo.approval_key import KEY_FILE_ENV, ApprovalKeyError, key_id
 from ragdemo.errors import DamagedRun, UsageError
+from ragdemo.jsonl import fsync_folder
 from ragdemo.paths import CORPUS_DIR, GLOSSARY
 from ragdemo.runhead import RunHead, SignedRun, has_head
 
@@ -213,3 +214,4 @@ def _write(folder: Path, stored: dict) -> None:
         out.flush()
         os.fsync(out.fileno())
     os.replace(scratch, folder / "run.json")
+    fsync_folder(folder)  # the rename is on disk before the head is moved to the new version

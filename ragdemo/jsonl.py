@@ -58,6 +58,7 @@ def append_line(path: Path, row: dict, sync: bool = True) -> None:
     so the rollback would fail and the error from close would hide the reason.
     """
     line = (json.dumps(row) + "\n").encode()
+    created = not os.path.lexists(path)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
     try:
         size = os.fstat(fd).st_size
@@ -78,6 +79,17 @@ def append_line(path: Path, row: dict, sync: bool = True) -> None:
             os.close(fd)
         except OSError:
             pass  # the line is fsynced or rolled back by now; an error here must not replace the one above
+    if created and sync:
+        fsync_folder(Path(path).parent)  # the new file's name is on disk too, not only its line
+
+
+def fsync_folder(folder: Path) -> None:
+    """Make a file created in, or renamed into, `folder` survive a power cut by name."""
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _write_line(fd: int, line: bytes, sync: bool) -> None:
