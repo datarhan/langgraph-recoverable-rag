@@ -45,12 +45,13 @@ def cut_off(path: Path, torn_bytes: int) -> None:
             f.truncate(Path(path).stat().st_size - torn_bytes)
 
 
-def append_line(path: Path, row: dict) -> None:
-    """Append one record and fsync it, or leave the file exactly as it was.
+def append_line(path: Path, row: dict, sync: bool = True) -> None:
+    """Append one record (and fsync it, unless sync=False), or leave the file exactly as it was.
 
     If the write fails part-way (disk full, I/O error) the file is cut back to its
-    previous size, so a later append cannot land behind half a line. If even that fails
-    the file can no longer be trusted and DamagedRun stops the batch.
+    previous size, so a later append cannot land behind half a line, and the OSError is
+    raised with the file's name. If even the cut fails the file can no longer be trusted
+    and DamagedRun stops the batch.
 
     The file is written through a bare file descriptor. A buffered file object would keep
     the bytes a full disk refused and try to write them again on truncate and on close,
@@ -61,14 +62,16 @@ def append_line(path: Path, row: dict) -> None:
     try:
         size = os.fstat(fd).st_size
         try:
-            _write_line(fd, line)
+            _write_line(fd, line, sync)
         except OSError as error:
             try:
-                _roll_back(fd, size)
+                _roll_back(fd, size, sync)
             except OSError as second:
                 raise DamagedRun(f"{path}: a write failed ({error}) and the partial line could not be "
                                  f"removed ({second}). The run is stopped; check the disk, then --resume "
                                  "cuts the torn line off.") from error
+            if error.filename is None:
+                error.filename = str(path)  # the message then names the file
             raise
     finally:
         try:
@@ -77,19 +80,21 @@ def append_line(path: Path, row: dict) -> None:
             pass  # the line is fsynced or rolled back by now; an error here must not replace the one above
 
 
-def _write_line(fd: int, line: bytes) -> None:
+def _write_line(fd: int, line: bytes, sync: bool) -> None:
     view = memoryview(line)
     while view:  # a write may take only part of the line, most of all on a disk that is nearly full
         written = os.write(fd, view)
         if written <= 0:
             raise OSError(errno.EIO, f"write stored {written} of {len(view)} bytes")
         view = view[written:]
-    os.fsync(fd)  # on disk before anyone is told the record exists
+    if sync:
+        os.fsync(fd)  # on disk before anyone is told the record exists
 
 
-def _roll_back(fd: int, size: int) -> None:
+def _roll_back(fd: int, size: int, sync: bool) -> None:
     os.ftruncate(fd, size)
-    os.fsync(fd)
+    if sync:
+        os.fsync(fd)
 
 
 _BAD = object()

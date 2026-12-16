@@ -28,7 +28,6 @@ def test_seq_of_a_torn_line_is_not_given_to_another_event(tmp_path):
     tracer = FileTracer(path)
     tracer.emit("a")
     tracer.emit("b")
-    tracer.close()
     with open(path, "a") as f:
         f.write('{"seq": 3, "event": "c"')  # seq 3 reached the disk in part
     tracer = FileTracer(path)

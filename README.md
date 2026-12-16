@@ -28,6 +28,7 @@ Everything runs offline with no API key.
 | Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
 | Two processes write into the same run folder | Exclusive lock on `<dir>/.lock` for the whole command; the second process exits 2 | `ragdemo/lock.py` |
 | A crash leaves half a line at the end of the trace, the outbox or the decisions file | The torn last line is cut off at the next start; a bad line anywhere else stops the run with exit 5 | `ragdemo/jsonl.py` |
+| The disk fills up during a batch | Free space is checked before the index is built. The first write that fails stops the batch with exit 6; appends are cut back and SQLite rolls back, so nothing is half-written, and `--resume` continues once there is space | `ragdemo/runner.py`, `ragdemo/jsonl.py`, `ragdemo/index.py` |
 | The handbook, the questions, the glossary or the code change between start and `--resume` | Hashes of the inputs in `run.json`, compared on resume | `ragdemo/manifest.py` |
 | An altered checkpoint file names Python code to run on resume | Strict checkpoint loader: only LangGraph's own safe types are rebuilt; a blocked record stops the run with exit 5 | `ragdemo/checkpoints.py` |
 | A write is replayed after a crash | Idempotency key checked before append | `ragdemo/outbox.py` |
@@ -246,7 +247,8 @@ number inside that file, counted from 0: `refunds#1` is the second section of
 `data/corpus/refunds.md`.
 
 Exit codes: 0 answered or refused, 2 bad arguments, unknown `--id`, or a `--dir` that holds a
-batch run or is in use by another process, 4 a cap was hit.
+batch run or is in use by another process, 4 a cap was hit, 6 the disk is full or a file
+cannot be written (one line on stderr, no traceback).
 
 ### `eval`
 
@@ -309,7 +311,8 @@ When a floor is missed the line ends with the metrics that failed, for example
 
 The report holds no timestamps, so two runs give the same file.
 
-Exit codes: 0 done (and gate passed, if asked), 1 gate failed, 2 bad arguments.
+Exit codes: 0 done (and gate passed, if asked), 1 gate failed, 2 bad arguments, 6 the disk
+is full or a report cannot be written.
 
 ### `run`
 
@@ -419,16 +422,29 @@ all of that passes does it cut off a torn last line, record an accepted code
 change, save `run.json` or rebuild the index, so damage found in a later
 question does not let the earlier ones go out first.
 
+**A full disk stops the batch.** On a real disk SQLite usually fails first
+("database or disk is full"), not one of the JSONL appends. Any write that
+fails, to a checkpoint, the trace, the outbox, the decisions file, `run.json`
+or the head, stops the batch with exit 6: every later question would fail the
+same way after its model calls had been paid for. `question_failed` and
+`run_failed` are traced if the disk still takes them. Nothing is left
+half-written: an append that fails part-way is cut back to the previous size,
+SQLite rolls its transaction back, and `run.json` and the head are replaced in
+one step. Before the index (about 12 MB) is rebuilt, the free space is
+checked: a new run that does not fit starts nothing, and a resume changes
+nothing. Once there is space again, `--resume` continues the batch.
+
 Exit codes:
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Every question is in the outbox or was rejected. |
-| 1 | The run finished but at least one question failed (both providers gave up, or an append to the outbox or the decisions file failed). `--resume` retries those. |
+| 1 | The run finished but at least one question failed (both providers gave up). `--resume` retries those. |
 | 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version). |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
 | 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint, or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
+| 6 | A file could not be written or opened: the disk is full, read-only or failing. The batch stopped at that write, or did not start because the index would not fit; stderr has one line that says which, and whether to run the command again or `--resume`. |
 | 70 | The crash asked for with `--crash-after-write`. |
 
 ### `faults`
@@ -451,7 +467,7 @@ trace to `FILE`. The committed copy is [reports/fault_run.jsonl](reports/fault_r
 
 The wrapper raises the same exception type and returns the same kind of text
 as a real provider would, and the pipeline has no code that knows a fault was
-injected. Exit code 0 when all 30 questions complete, 1 otherwise.
+injected. Exit code 0 when all 30 questions complete, 1 otherwise, 6 if the disk is full.
 
 ## Trace events
 
@@ -484,9 +500,10 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `write` | `qid`, `step`, `key` | A row was appended to the outbox. |
 | `write_skipped` | `qid`, `step`, `key` | The key was already in the outbox; nothing was appended. |
 | `crash_injected` | `qid`, `step`, `after_writes` | Last line before `os._exit(70)`. |
-| `question_failed` | `qid`, `error` | Both providers failed for this question, or an append to the outbox or the decisions file failed. |
+| `question_failed` | `qid`, `error` | Both providers failed for this question, or one of its writes failed (disk full, read-only or failing). After a failed write the batch stops. |
 | `budget_exceeded` | `kind`, `limit`, `used` | A cap was hit. `kind` is `steps` or `cost`. |
 | `run_paused` | `pending` | The run stopped with writes waiting for a decision. |
+| `run_failed` | `error` | A write failed and the batch stopped with exit 6. The last line of the trace, if the disk still took it. `--resume` continues once there is space. |
 | `run_done` | `completed`, `rejected`, `failed` | The run ended. `completed` is the number of questions in the outbox, `rejected` the number whose write was rejected. Always the last line of a finished run. |
 
 The trace has no wall-clock times. That keeps `reports/fault_run.jsonl`
@@ -604,8 +621,10 @@ tests/              pytest suite; writes only under pytest's temp folders
 - The outbox is a local file. The idempotency check and the append are not one
   atomic operation, which is safe only because a run folder has one writer.
   The folder lock enforces that on a local disk, not on a network share.
-- Outbox and decision rows are fsynced. The trace is flushed, not fsynced: it
-  survives a crash of the process, not a power cut.
+- Outbox and decision rows are fsynced. The trace is written line by line
+  without fsync: it survives a crash of the process, not a power cut.
+- The free-space check covers the index only. A disk that fills up later
+  stops the batch with exit 6, and `--resume` continues it once there is space.
 - The simulated cost is a character count turned into dollars at a made-up
   price. It exercises the cap, it does not predict a bill.
 

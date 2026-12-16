@@ -1,5 +1,6 @@
 """Batch runs: one LangGraph thread per question, checkpointed in SQLite, resumable."""
 import json
+import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,13 +11,15 @@ from ragdemo import manifest
 from ragdemo.approval_key import KEY_FILE_ENV, ApprovalKeyError, key_file, load_key
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.checkpoints import newest_checkpoint_ns, open_checkpoints
-from ragdemo.errors import DamagedRun, UsageError
+from ragdemo.corpus import load_chunks
+from ragdemo.errors import DamagedRun, StorageFailed, UsageError, storage_failure
 from ragdemo.decisions import APPROVED, REJECTED, Decisions, payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
+from ragdemo.index import require_space
 from ragdemo.lock import folder_lock
 from ragdemo.modelcall import ModelCallFailed
 from ragdemo.outbox import idempotency_key
-from ragdemo.paths import require_data
+from ragdemo.paths import CORPUS_DIR, require_data
 from ragdemo.pipeline import build_deps
 from ragdemo.providers import make_provider
 from ragdemo.providers.scripted import ScriptedProvider
@@ -48,14 +51,31 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
     if not resume and (folder / "run.json").exists():
         raise UsageError(f"{folder} already holds a run; use --resume or another --dir")
     with folder_lock(folder):  # one writer per folder; a second process gets a UsageError
-        return _run_locked(folder, questions, resume, approve, reject, require_approval, crash_after,
-                           max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
-                           report, Path(key_path) if key_path else key_file())
+        progress = {"tracer": None, "changing": False}
+        try:
+            return _run_locked(folder, questions, resume, approve, reject, require_approval, crash_after,
+                               max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
+                               report, Path(key_path) if key_path else key_file(), progress)
+        except (OSError, sqlite3.OperationalError, StorageFailed) as error:
+            # A full or failing disk. Every question after this one would fail the same way,
+            # after paying for its model calls, so the batch stops; nothing is half-written.
+            failure = storage_failure(error)
+            if failure is None:
+                raise
+            if progress["tracer"] is not None:
+                _trace_if_possible(progress["tracer"], "run_failed", error=failure.problem)
+            if not progress["changing"]:
+                advice = "Nothing was changed. Free some space, then run the command again"
+            elif (folder / "run.json").exists():
+                advice = "The batch stopped here. Free some space, then continue it with --resume"
+            else:
+                advice = "No run was started. Free some space, then run the command again"
+            raise StorageFailed(failure.problem, advice) from error
 
 
 def _run_locked(folder: Path, questions, resume, approve, reject, require_approval, crash_after,
                 max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
-                report, key_path: Path) -> int:
+                report, key_path: Path, progress: dict) -> int:
     accepted = None
     if resume:
         # Every check first. Nothing changes, in the folder or in the run's head, until all of
@@ -66,11 +86,15 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
         if stored["model"] != getattr(provider, "model", None):
             raise UsageError(f"this run was started with model {stored['model']}; the provider is now set "
                              f"to {getattr(provider, 'model', None)}. Restore the setting or start a new run")
+        require_space(folder, load_chunks(CORPUS_DIR))  # the index is rebuilt below
+        progress["changing"] = True
         run.head.repair()  # a crash left it one step behind the files; they have been checked
     else:
         provider = make_provider(provider_name or "scripted")
+        require_space(folder, load_chunks(CORPUS_DIR))  # before the run exists, so it never half-starts
         # Every run is signed, so a key that cannot be used stops it before run.json exists.
         key = load_key(folder, create=True, path=key_path)
+        progress["changing"] = True
         stored, run = manifest.create(folder, questions, provider.name, getattr(provider, "model", None),
                                       require_approval, key, key_path)
         decisions = Decisions(folder / "decisions.jsonl", run)
@@ -78,7 +102,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
 
     # From here on files change: the torn last line of the trace is cut off, code_change_accepted
     # is traced, run.json is saved and the index is rebuilt.
-    tracer = FileTracer(folder / "trace.jsonl")
+    tracer = progress["tracer"] = FileTracer(folder / "trace.jsonl")
     if accepted:
         tracer.emit("code_change_accepted", **accepted)
         stored = manifest.save(folder, stored, run)
@@ -184,14 +208,20 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
             except BudgetExceeded as cap:
                 tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
                 return EXIT_BUDGET
-            except (ModelCallFailed, OSError, ApprovalMissing) as error:
-                # OSError: an append to the outbox or to decisions.jsonl failed (disk full,
-                # permissions). jsonl.append_line has already cut the file back to its
-                # previous size, so later appends are safe; if it could not, it raised
-                # DamagedRun, which is not caught here and stops the batch. --resume retries.
+            except (ModelCallFailed, ApprovalMissing) as error:
                 tracer.emit("question_failed", qid=qid, error=str(error))
                 failed += 1
                 continue
+            except (OSError, sqlite3.OperationalError) as error:
+                # A write failed: an append (already cut back to the previous size by
+                # jsonl.append_line), a checkpoint (rolled back by SQLite) or a trace line.
+                # The question is traced as failed if the disk still takes it, and the batch
+                # stops (see run_batch). A cut that failed raised DamagedRun instead.
+                failure = storage_failure(error)
+                if failure is None:
+                    raise
+                _trace_if_possible(tracer, "question_failed", qid=qid, error=failure.problem)
+                raise failure from error
             if after.values.get("written"):
                 completed += 1
             elif _finished(after):
@@ -250,10 +280,22 @@ def _check_before_resume(folder: Path, questions, provider_name, accept_code_cha
                 try:
                     graph.get_state({"configurable": {"thread_id": f"{stored['run_id']}:{row['id']}"}})
                 except Exception as error:  # a blob the serializer cannot read, a broken table
+                    failure = storage_failure(error)
+                    if failure is not None:  # a full disk is not damage: SQLite could not open its files
+                        raise failure from error
                     raise DamagedRun(f"{path}: the checkpoint of {row['id']} cannot be read ({error}). "
                                      "Nothing was changed.") from error
                 checkpoints.refuse_if_tampered()
     return stored, accepted, run, decisions
+
+
+def _trace_if_possible(tracer, event: str, **fields) -> None:
+    """Trace a failure if the disk still takes the line. If not, the exit code and the message
+    on stderr report it; a line cut short is removed by the next start."""
+    try:
+        tracer.emit(event, **fields)
+    except (OSError, DamagedRun):
+        pass
 
 
 def _refuse_if_clock_is_behind(path: Path) -> None:

@@ -158,11 +158,23 @@ def _write_all(fd: int, data: bytes) -> None:
 
 
 def _create(path: Path) -> bytes:
+    """Make the key in one step: it is written and fsynced under a scratch name, then linked
+    into place, which fails with FileExistsError if another process made a key first. A full
+    disk or a crash leaves no key file, never a short one that every later run would refuse."""
     key = os.urandom(KEY_BYTES)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    scratch = path.with_name(f"{path.name}.writing-{os.getpid()}")
     try:
-        _write_all(fd, key)
-        os.fsync(fd)
+        fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            _write_all(fd, key)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.link(scratch, path)
     finally:
-        os.close(fd)
+        try:
+            os.unlink(scratch)
+        except OSError:
+            pass
     return key

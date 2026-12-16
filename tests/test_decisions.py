@@ -11,6 +11,9 @@ S6 rejected and finished                              nothing           refused 
 S8 decision on record is about other content          still waiting     write (new decision)   no write (new decision)
 S9 approved, append wrote half a line and failed      write (retry), file whole           as S2
 
+In S2 and S9 the failed append stops the batch (exit 6): on a full disk every later question
+would fail the same way. The next --resume carries the recorded approval out.
+
 (There was an S7, a row delivered before approval was required. It cannot happen any more:
 approval is fixed when the run starts, and a resume that asks for it is refused,
 test_run_recovery.py.)
@@ -36,7 +39,7 @@ from ragdemo import jsonl
 from ragdemo import outbox as outbox_module
 from ragdemo import runner
 from ragdemo.decisions import Decisions, payload_hash, sign
-from ragdemo.errors import DamagedRun, UsageError
+from ragdemo.errors import DamagedRun, StorageFailed, UsageError
 from ragdemo.evaluate import load_questions
 from ragdemo.outbox import idempotency_key
 from ragdemo.paths import EVAL_SET
@@ -75,6 +78,10 @@ def rows(folder):
 
 def names(folder, qid="q01"):
     return [r["event"] for r in read_jsonl(folder / "trace.jsonl") if r.get("qid") == qid]
+
+
+def events_of(folder):
+    return [r["event"] for r in read_jsonl(folder / "trace.jsonl")]
 
 
 def run_id_of(folder):
@@ -122,12 +129,13 @@ def s1(tmp_path):
 @pytest.fixture
 def s2_append_failed(s1, monkeypatch):
     def disk_full(self, *args):
-        raise OSError("disk full")
+        raise OSError(errno.ENOSPC, "No space left on device")
     with monkeypatch.context() as patch:
         patch.setattr(outbox_module.Outbox, "append", disk_full)
-        code, _ = resume(s1, approve=["q01"])
-    assert code == PAUSED and rows(s1) == []  # q01 failed, q02 and q03 still wait
-    assert "question_failed" in names(s1)
+        with pytest.raises(StorageFailed, match="continue it with --resume"):
+            resume(s1, approve=["q01"])
+    assert rows(s1) == []  # q01 failed and the batch stopped there; q02 and q03 still wait
+    assert "question_failed" in names(s1) and events_of(s1)[-1] == "run_failed"
     return s1
 
 
@@ -400,14 +408,16 @@ def test_disk_full_that_cannot_be_rolled_back_is_a_damaged_run_even_if_close_fai
     assert jsonl.load_jsonl(path)[1] > 0  # the half line is still there, and the next start will see it
 
 
-def test_s9_failed_append_leaves_no_partial_line_and_later_appends_are_whole(s1, monkeypatch):
+def test_s9_failed_append_leaves_no_partial_line_and_the_next_rows_are_whole(s1, monkeypatch):
     # the first outbox row, not the decision before it
     full_disk(monkeypatch, when=lambda data: b'"answer"' in data)
-    code, _ = resume(s1, approve=True)  # q01's append fails, q02 and q03 are written after it
-    assert code == INCOMPLETE and rows(s1) == ["q02", "q03"]  # every line parses: nothing torn in between
-    assert names(s1)[-1] == "question_failed"
+    with pytest.raises(StorageFailed, match=r"No space left on device: '.*outbox\.jsonl'"):
+        resume(s1, approve=True)  # q01's append fails and the batch stops there
+    assert (s1 / "outbox.jsonl").read_bytes() == b""  # the half line was cut off
+    assert names(s1)[-1] == "question_failed" and events_of(s1)[-1] == "run_failed"
     monkeypatch.undo()
-    assert resume(s1)[0] == OK and sorted(rows(s1)) == ["q01", "q02", "q03"]
+    assert resume(s1, approve=True)[0] == OK  # q01's recorded approval, and q02 and q03
+    assert sorted(rows(s1)) == ["q01", "q02", "q03"]  # every line parses: nothing torn in between
 
 
 def test_append_that_cannot_be_rolled_back_stops_the_batch(tmp_path, monkeypatch):

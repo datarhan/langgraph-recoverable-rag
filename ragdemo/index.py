@@ -11,6 +11,7 @@ The score is WORD_WEIGHT * word cosine + TRIGRAM_WEIGHT * trigram cosine. The
 weights were fixed before any eval was run and have not been tuned.
 """
 import os
+import shutil
 import sqlite3
 import zlib
 from pathlib import Path
@@ -18,12 +19,14 @@ from pathlib import Path
 import numpy as np
 
 from ragdemo.corpus import Chunk
+from ragdemo.errors import StorageFailed
 from ragdemo.text import tokens, words
 
 DIM = 4096
 DEGRADED_DIM = 8
 WORD_WEIGHT, TRIGRAM_WEIGHT = 0.7, 0.3
 EXPANSION_WEIGHT = 0.5  # a glossary alternative counts half as much as the user's own word
+SPACE_MARGIN = 1 << 20  # asked for on top of the estimate below: SQLite's journal and pages
 
 
 def _bucket(feature: str, dim: int) -> int:
@@ -67,6 +70,7 @@ def build_index(db_path: Path, chunks: list[Chunk], degrade: str | None = None) 
     """
     broken = degrade == "retrieval"
     dim = DEGRADED_DIM if broken else DIM
+    require_space(Path(db_path).parent, chunks, degrade)
     texts = [f"{c.title} {c.heading} {c.text}" for c in chunks]
     word_counts = np.stack([_word_counts(t, dim) for t in texts])
     trigram_counts = np.stack([_trigram_counts(t, dim) for t in texts])
@@ -102,6 +106,27 @@ def build_index(db_path: Path, chunks: list[Chunk], degrade: str | None = None) 
         os.replace(building, db_path)
     finally:
         building.unlink(missing_ok=True)
+
+
+def bytes_needed(chunks: list[Chunk], degrade: str | None = None) -> int:
+    """Disk space the index of `chunks` takes, estimated from above: two float64 vectors per
+    chunk, the text and the vocabulary, plus 5% for SQLite's pages and SPACE_MARGIN. (For the
+    handbook: about 12 MB, for a file of 10.6 MB.)"""
+    dim = DEGRADED_DIM if degrade == "retrieval" else DIM
+    text = sum(len(f"{c.chunk_id}{c.doc_id}{c.title}{c.heading}{c.text}".encode()) for c in chunks)
+    vocabulary = {token for c in chunks for token in tokens(f"{c.title} {c.heading} {c.text}")}
+    raw = 2 * (len(chunks) + 1) * dim * 8 + text + sum(len(token.encode()) for token in vocabulary)
+    return int(raw * 1.05) + SPACE_MARGIN
+
+
+def require_space(folder: Path, chunks: list[Chunk], degrade: str | None = None) -> None:
+    """Raise StorageFailed, before anything is written, when the disk holding `folder` has
+    less free space than the index needs. The old index stays in place until the new one is
+    whole, so the space is needed on top of it."""
+    needed, free = bytes_needed(chunks, degrade), shutil.disk_usage(folder).free
+    if free < needed:
+        raise StorageFailed(f"there is not enough free space on the disk of {folder} for the search index: "
+                            f"it needs about {needed / 1e6:.1f} MB and {free / 1e6:.1f} MB are free")
 
 
 class Index:

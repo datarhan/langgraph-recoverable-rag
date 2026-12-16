@@ -1,12 +1,13 @@
 """Command line: graph, ask, eval, run, faults. Exit codes are listed in README.md."""
 import argparse
 import json
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
 
 from ragdemo.budget import Budget, BudgetExceeded
-from ragdemo.errors import DamagedRun, UsageError
+from ragdemo.errors import DamagedRun, StorageFailed, UsageError, storage_failure
 from ragdemo.paths import EVAL_SET, REDTEAM_SET, require_data
 from ragdemo.providers import PROVIDER_NAMES, make_provider
 from ragdemo.providers.base import ProviderConfigError
@@ -27,9 +28,15 @@ def main(argv: list[str] | None = None) -> int:
     except DamagedRun as error:
         _say(f"error: {error}")
         return EXIT_DAMAGED
+    except (OSError, sqlite3.OperationalError, StorageFailed) as error:
+        failure = storage_failure(error)  # a batch run says itself whether --resume continues it
+        if failure is None:
+            raise
+        _say(f"error: {failure}")
+        return EXIT_STORAGE
 
 
-EXIT_USAGE, EXIT_DAMAGED = 2, 5
+EXIT_USAGE, EXIT_DAMAGED, EXIT_STORAGE = 2, 5, 6
 
 
 def _parser() -> argparse.ArgumentParser:

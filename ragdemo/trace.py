@@ -1,8 +1,7 @@
 """Append-only JSONL trace. One line per event; `seq` only ever goes up."""
-import json
 from pathlib import Path
 
-from ragdemo.jsonl import cut_off, load_jsonl
+from ragdemo.jsonl import append_line, cut_off, load_jsonl
 
 
 class MemoryTracer:
@@ -19,8 +18,10 @@ class MemoryTracer:
 
 
 class FileTracer:
-    """Appends to a file and flushes after every line, so a killed process loses nothing
-    it had already traced. (Flush, not fsync: this survives a crash, not a power cut.)
+    """Appends every event with one unbuffered write, so a killed process loses nothing it
+    had already traced. (Not fsynced: this survives a crash, not a power cut.) A write that
+    fails part-way, on a full disk, is cut back and raises OSError, so the trace never holds
+    half a line in front of a whole one (see ragdemo/jsonl.append_line).
 
     Opening an existing trace continues after its highest `seq`. A last line cut short by
     a crash is removed and its number is skipped, so no `seq` is ever written twice, and
@@ -34,18 +35,13 @@ class FileTracer:
         rows, torn_bytes = load_jsonl(self.path, required="seq")
         cut_off(self.path, torn_bytes)
         self.seq = max((row["seq"] for row in rows), default=0)
-        self._file = open(self.path, "a", encoding="utf-8")
         if torn_bytes:
             self.seq += 1  # the number the torn line may have carried
             self.emit("trace_repaired", dropped_bytes=torn_bytes)
 
     def emit(self, event: str, **fields) -> None:
-        self.seq += 1
-        self._file.write(json.dumps({"seq": self.seq, "event": event, **fields}) + "\n")
-        self._file.flush()
-
-    def close(self) -> None:
-        self._file.close()
+        self.seq += 1  # taken even if the write fails, so a number is never used twice
+        append_line(self.path, {"seq": self.seq, "event": event, **fields}, sync=False)
 
 
 def read_trace(path: Path) -> list[dict]:
