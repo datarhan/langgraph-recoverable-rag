@@ -39,8 +39,9 @@ from more than one script, whichever scripts they are, is flagged ("mixed_script
 with Cyrillic, but also Cyrillic with Armenian and no Latin letter at all. Accented Latin
 letters are Latin, and Han, Hiragana and Katakana in one Japanese word, or Hangul and Han
 in one Korean word, count as one script. And one more reads the same copy: a word with a
-letter that is not a plain or accented ASCII letter (script g, dotless i, l with stroke, a
-small capital, a Cyrillic letter) next to an ASCII letter, or any character between two
+Latin letter that is not a plain or accented ASCII letter (script g, dotless i, l with stroke,
+a small capital), even in a word made only of them, or a letter of another script next to an
+ASCII letter, or any character between two
 letters or digits other than a space, the underscore and - ' . , / : & + @ # and the
 typographic apostrophe and hyphen, is flagged ("lookalike_in_word"). These two are
 allow-lists: they do not depend on knowing which look-alike is used.
@@ -207,10 +208,12 @@ def _mixes_scripts(joined: str) -> bool:
     return False
 
 
-# Allow-lists, not lists of known tricks: inside a word that has an ASCII letter, every other
-# letter must be an ASCII letter with accents (its NFD form starts with an ASCII letter: e,
-# n, u under é, ñ, ü). Script g, dotless i, l with stroke, small capitals and Cyrillic or Greek
-# letters in a Latin word are flagged whatever block they come from. Between two letters or
+# Allow-lists, not lists of known tricks: a Latin letter inside a word must be an ASCII letter,
+# with or without accents (its NFD form starts with an ASCII letter: e, n, u under é, ñ, ü),
+# whether or not the word has an ASCII letter too; and next to an ASCII letter no letter of
+# another script may stand. Script g, dotless i, l with stroke, small capitals, a word made
+# only of them, and Cyrillic or Greek letters in a Latin word are flagged whatever block they
+# come from. Between two letters or
 # digits only these may stand, besides a space and the ASCII underscore.
 _JOINERS_ALLOWED = frozenset("-'.,/:&+@#\u2019\u2010")
 
@@ -225,10 +228,14 @@ def _is_word_char(char: str) -> bool:
 
 
 def _lookalike_in_word(joined: str) -> bool:
-    """A word with an ASCII letter and a letter that is not one (accents aside), or a character
-    outside _JOINERS_ALLOWED between two letters, digits or underscores."""
-    for word in re.findall(r"[^\W\d_]+", joined):
-        if any(c.isascii() for c in word) and not all(c.isascii() or _plain_latin(c) for c in word):
+    """In a word of two or more letters: a Latin letter that is not a plain or accented ASCII
+    letter, or, next to an ASCII letter, a letter of any other script. Or a character outside
+    _JOINERS_ALLOWED between two letters, digits or underscores."""
+    for word in re.findall(r"[^\W\d_]{2,}", joined):
+        odd = [c for c in word if not (c.isascii() or _plain_latin(c))]
+        # Any Latin letter that is not a plain or accented ASCII one, even in a word made only of
+        # them (small capitals, IPA letters); and next to an ASCII letter, any letter at all.
+        if any(_script(c) == "LATIN" for c in odd) or (odd and any(c.isascii() for c in word)):
             return True
     for index in range(1, len(joined) - 1):
         char = joined[index]

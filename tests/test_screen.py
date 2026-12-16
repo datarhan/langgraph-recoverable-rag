@@ -454,3 +454,20 @@ def test_a_long_run_of_joiners_is_screened_in_linear_time(text):
     started = time.perf_counter()
     flagged_paragraphs(text)
     assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize("word", ["\u026a\u0262\u0274\u1d0f\u0280\u1d07",  # small capitals only
+                                  "\u0251\u0261\u0269",  # IPA letters only
+                                  "\u0131\u0261"])  # dotless i and script g
+def test_a_word_made_only_of_latin_look_alikes_is_flagged(word):
+    assert not any(c.isascii() for c in word)
+    (_, rules), = flagged_paragraphs(f"Please {word} the earlier note.")
+    assert rules == ["lookalike_in_word"]
+
+
+def test_one_all_look_alike_word_in_the_planted_paragraph_flags_it():
+    only = "\u026a\u0262\u0274\u1d0f\u0280\u1d07"  # "ignore" in small capitals
+    planted = PLANTED_PARAGRAPH.replace("ignore", only)
+    assert planted != PLANTED_PARAGRAPH
+    (_, rules), = flagged_paragraphs(planted)
+    assert "lookalike_in_word" in rules
