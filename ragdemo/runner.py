@@ -110,6 +110,14 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
             payload = snapshot.interrupts[0].value
             return payload, deps.decisions.get(payload["key"], payload_hash(payload))
 
+        def announce(payload):
+            """Show a waiting write: the trace event, the waiting line, and only then the signed
+            record that it was shown. A process killed in between leaves no record, so the write
+            is shown again by the next command; it never counts as shown without being printed."""
+            tracer.emit("approval_required", step=f"{payload['qid']}:outbox", **payload)
+            report(_waiting_line(payload))
+            deps.decisions.record_shown(payload["key"], payload["qid"], payload_hash(payload))
+
         # A named decision that contradicts an earlier one stops the command before it decides
         # anything. The one exception is handled below: rejecting a row that is already on
         # disk but not yet checkpointed is reported as too late.
@@ -143,22 +151,34 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                     if wanted == REJECTED:
                         tracer.emit("rejection_too_late", qid=qid, key=key)
                         report(f"{qid} was already delivered before this rejection; the row stays in the outbox")
-                elif payload is not None:
-                    if recorded and wanted and wanted != recorded:
+                elif payload is not None and recorded:
+                    if wanted and wanted != recorded:
                         report(f"{qid} was {recorded} earlier and that has not been carried out yet; a plain "
                                "--resume does it. This command's decision does not apply to it")
                         pending += 1
                         continue
-                    if not recorded and wanted is None:
-                        pending += 1  # still waiting; do not run the node again just to pause again
-                        report(_waiting_line(payload))
+                elif payload is not None:
+                    sha = payload_hash(payload)
+                    if wanted == APPROVED and not deps.decisions.shown_before(key, sha):
+                        # Killed at the pause before the waiting line was printed: nobody has seen
+                        # this content, so the approval given now cannot be about it.
+                        report(f"{qid} is not approved: it had not been shown before this command. It is "
+                               "shown now; read it, then approve it with another --resume --approve")
+                        wanted = None
+                    if wanted is None:
+                        announce(payload)  # still waiting; the node is not run again just to pause again
+                        pending += 1
                         continue
-                    if not recorded:
-                        # On disk, bound to the content shown, before the node may act on it.
-                        deps.decisions.record(key, qid, wanted, payload_hash(payload))
-                        recorded = wanted
+                    # On disk, bound to the content shown, before the node may act on it.
+                    deps.decisions.record(key, qid, wanted, sha)
+                    recorded = wanted
                 # durability="sync": the checkpoint is on disk before the next node starts.
                 graph.invoke(_next_input(snapshot, row, recorded), thread, durability="sync")
+                after = state_of(qid)
+                if after.interrupts:
+                    announce(after.interrupts[0].value)  # everything the write would contain
+                    pending += 1
+                    continue
             except BudgetExceeded as cap:
                 tracer.emit("budget_exceeded", kind=cap.kind, limit=cap.limit, used=cap.used)
                 return EXIT_BUDGET
@@ -170,13 +190,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 tracer.emit("question_failed", qid=qid, error=str(error))
                 failed += 1
                 continue
-            after = state_of(qid)
-            if after.interrupts:
-                # Everything the write would contain, so the decision is about the content.
-                tracer.emit("approval_required", step=f"{qid}:outbox", **after.interrupts[0].value)
-                report(_waiting_line(after.interrupts[0].value))
-                pending += 1
-            elif after.values.get("written"):
+            if after.values.get("written"):
                 completed += 1
             elif _finished(after):
                 rejected += 1  # the thread ended without a write: the write was rejected

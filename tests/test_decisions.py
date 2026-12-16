@@ -96,10 +96,11 @@ def recorded(folder, qid="q01"):
 
 def record(folder, decision, **changed):
     """The state a crash leaves right after a decision reached the disk and before the node ran.
-    `changed` alters the payload the decision is about."""
+    `changed` alters the payload the decision is about (as if that content had been shown)."""
     payload = {**shown(folder), **changed}
-    Decisions(folder / "decisions.jsonl", run_id_of(folder)).record(key_of(folder), "q01", decision,
-                                                                    payload_hash(payload))
+    decisions = Decisions(folder / "decisions.jsonl", run_id_of(folder))
+    decisions.record_shown(key_of(folder), "q01", payload_hash(payload))
+    decisions.record(key_of(folder), "q01", decision, payload_hash(payload))
 
 
 @pytest.fixture
@@ -432,7 +433,7 @@ def test_unknown_decision_value_in_the_file_is_damage_not_an_approval(s1):
     maybe["mac"] = sign(load_key(s1, create=False), maybe)
     with open(s1 / "decisions.jsonl", "a") as f:
         f.write(json.dumps(maybe) + "\n")
-    with pytest.raises(DamagedRun, match="decisions.jsonl record 2 holds no valid decision"):
+    with pytest.raises(DamagedRun, match=r"decisions.jsonl record \d+ holds no valid decision"):
         resume(s1, approve=True)
     assert rows(s1) == []
 
@@ -480,6 +481,7 @@ def test_decision_is_on_disk_before_the_write_it_allows(s1, monkeypatch):
 
 def test_first_recorded_decision_wins(tmp_path):
     decisions = Decisions(tmp_path / "decisions.jsonl", "run-test")
+    decisions.record_shown("k", "q01", "sha-a")
     decisions.record("k", "q01", "approved", "sha-a")
     with pytest.raises(ValueError):
         decisions.record("k", "q01", "rejected", "sha-a")

@@ -1,7 +1,13 @@
-"""decisions.jsonl: the approval decisions of a run. It is the only authority for a write
-that needs approval.
+"""decisions.jsonl: what was shown to the reviewer and what was decided about it. It is the
+only authority for a write that needs approval.
 
-One line per decision, signed:
+Two kinds of line, both signed. When a waiting write has been printed, a "shown" record:
+
+    {"v": 2, "kind": "shown", "run_id": "run-...", "qid": "q05", "key": "<write key>",
+     "payload_sha256": "<hash>", "decision": null, "shown_at": "2026-12-16T09:29:00Z",
+     "shown_by": "alice", "key_id": "<16 hex>", "mac": "<64 hex>"}
+
+and for each decision a "decision" record:
 
     {"v": 2, "kind": "decision", "run_id": "run-...", "qid": "q05", "key": "<write key>",
      "payload_sha256": "<hash>", "decision": "approved", "decided_at": "2026-12-16T09:30:00Z",
@@ -14,6 +20,12 @@ status, answer and citations. `mac` is an HMAC-SHA256 over every other field of 
 too. Knowing a write's key and the hash of its content, which the trace shows, is not
 enough to approve it: only someone who can read the key file can add a decision that
 verifies.
+
+Why "shown" records. An approval given as `--approve` without ids means "the writes I was
+shown". A process killed at the pause, after the write was ready but before it was
+printed, would otherwise let that blanket approval cover a write nobody saw. So an
+approval is recorded only for content with a "shown" record from an earlier command, and
+the runner writes that record only after the waiting line is printed.
 
 Why a file of its own. LangGraph stores the value a paused node was resumed with and hands
 it to the node again whenever the node is replayed. If the node fails after an approval
@@ -31,6 +43,8 @@ Rules, all of them failing closed:
   checkpoints were lost and the question was answered again, or the code changed), the
   old decision does not apply and the write waits for a new one.
 - The first decision about a given content is final. A different later one is refused.
+- An approval needs a "shown" record for the same content before it. A rejection does not:
+  it never releases anything.
 """
 import hashlib
 import hmac
@@ -48,8 +62,8 @@ from ragdemo.jsonl import append_line, cut_off, load_jsonl
 APPROVED, REJECTED = "approved", "rejected"
 SHOWN_FIELDS = ("qid", "key", "question", "status", "answer", "citations")
 VERSION = 2
-_FIELDS = {"decision": frozenset({"v", "kind", "run_id", "qid", "key", "payload_sha256", "decision",
-                                  "decided_at", "decided_by", "key_id", "mac"})}
+_COMMON = frozenset({"v", "kind", "run_id", "qid", "key", "payload_sha256", "decision", "key_id", "mac"})
+_FIELDS = {"decision": _COMMON | {"decided_at", "decided_by"}, "shown": _COMMON | {"shown_at", "shown_by"}}
 _MAC = re.compile(r"[0-9a-f]{64}")
 
 
@@ -82,8 +96,10 @@ class Decisions:
         self.path, self.run_id = Path(path), run_id
         self._key: bytes | None = None
         self._made: dict[tuple[str, str], str] = {}
+        self._shown: set[tuple[str, str]] = set()
         rows, torn_bytes = load_jsonl(self.path, required="key")
         cut_off(self.path, torn_bytes)  # a decision cut short was never acted on
+        self._shown_before: frozenset[tuple[str, str]] = frozenset()
         if not rows:
             return
         if not any("mac" in row for row in rows):
@@ -98,19 +114,26 @@ class Decisions:
         for number, row in enumerate(rows, start=1):
             problem = self._problem(row)
             about = (row.get("key"), row.get("payload_sha256"))
-            if not problem and self._made.get(about, row["decision"]) != row["decision"]:
-                problem = "contradicts an earlier decision about the same content"
+            if not problem and row["kind"] == "decision":
+                if self._made.get(about, row["decision"]) != row["decision"]:
+                    problem = "contradicts an earlier decision about the same content"
+                elif row["decision"] == APPROVED and about not in self._shown:
+                    problem = "approves content that no earlier record says was shown"
             if problem:
                 raise DamagedRun(f"{self.path} record {number} {problem}. It releases nothing and the run "
                                  "is stopped. Nothing was written; repair or remove the file by hand.")
-            self._made[about] = row["decision"]
+            if row["kind"] == "shown":
+                self._shown.add(about)
+            else:
+                self._made[about] = row["decision"]
+        self._shown_before = frozenset(self._shown)
 
     def _problem(self, row: dict) -> str | None:
         """Why a record cannot be trusted, or None."""
         kind = row.get("kind")
         if row.get("v") != VERSION or kind not in _FIELDS or set(row) != _FIELDS[kind]:
             return "is not a signed decision record of this version"
-        if any(not isinstance(value, str) for name, value in row.items() if name != "v"):
+        if any(not isinstance(row[name], str) for name in _FIELDS[kind] - {"v", "decision"}):
             return "has a field that is not text"
         mine = key_id(self._key)
         if row["key_id"] != mine:
@@ -120,13 +143,25 @@ class Decisions:
             return "does not carry a valid signature: ragdemo did not write it with this approval key"
         if row["run_id"] != self.run_id:
             return f"belongs to another run ({row['run_id']})"
-        if row["decision"] not in (APPROVED, REJECTED):
-            return "holds no valid decision"
+        if row["decision"] not in ((APPROVED, REJECTED) if kind == "decision" else (None,)):
+            return "holds no valid decision" if kind == "decision" else "is a shown record with a decision"
         return None
 
     def get(self, key: str, payload_sha256: str) -> str | None:
         """The decision made about this write with exactly this content, if any."""
         return self._made.get((key, payload_sha256))
+
+    def shown_before(self, key: str, payload_sha256: str) -> bool:
+        """This content was shown by an earlier command, so an approval given now can be about it."""
+        return (key, payload_sha256) in self._shown_before
+
+    def record_shown(self, key: str, qid: str, payload_sha256: str) -> None:
+        """Put on disk that this content was shown. Call it after the waiting line is printed."""
+        if (key, payload_sha256) in self._shown:
+            return
+        self._append({"kind": "shown", "qid": qid, "key": key, "payload_sha256": payload_sha256,
+                      "decision": None, "shown_at": utc_now(), "shown_by": os_user()})
+        self._shown.add((key, payload_sha256))
 
     def record(self, key: str, qid: str, decision: str, payload_sha256: str) -> None:
         """Put the signed decision on disk. Recording the same decision again is a no-op."""
@@ -137,11 +172,15 @@ class Decisions:
             return
         if earlier is not None:
             raise ValueError(f"{qid} was {earlier} earlier; the first decision is final")
+        if decision == APPROVED and (key, payload_sha256) not in self._shown:
+            raise ValueError(f"{qid}: this content was never shown, so it cannot be approved")
+        self._append({"kind": "decision", "qid": qid, "key": key, "payload_sha256": payload_sha256,
+                      "decision": decision, "decided_at": utc_now(), "decided_by": os_user()})
+        self._made[(key, payload_sha256)] = decision
+
+    def _append(self, fields: dict) -> None:
         if self._key is None:
             self._key = load_key(self.path.parent, create=True)
-        row = {"v": VERSION, "kind": "decision", "run_id": self.run_id, "qid": qid, "key": key,
-               "payload_sha256": payload_sha256, "decision": decision, "decided_at": utc_now(),
-               "decided_by": os_user(), "key_id": key_id(self._key)}
+        row = {"v": VERSION, "run_id": self.run_id, **fields, "key_id": key_id(self._key)}
         row["mac"] = sign(self._key, row)
         append_line(self.path, row)
-        self._made[(key, payload_sha256)] = decision

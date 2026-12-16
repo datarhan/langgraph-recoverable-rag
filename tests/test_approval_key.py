@@ -67,7 +67,16 @@ def signed_approvals(folder, key: bytes, claimed_key_id: str):
             out.write(json.dumps(record) + "\n")
 
 
-def test_unsigned_approvals_forged_from_the_trace_release_nothing_and_are_not_converted(cli, paused):
+def test_unsigned_approvals_forged_from_the_trace_release_nothing(cli, paused):
+    forge_unsigned_approvals(paused)
+    proc = cli("run", "--dir", paused, "--resume", "--approve")
+    assert proc.returncode == DAMAGED and "record 31 is not a signed decision record" in proc.stderr
+    assert rows(paused) == [] and "Traceback" not in proc.stderr
+
+
+def test_a_file_of_unsigned_decisions_is_not_trusted_and_not_converted(cli, paused):
+    """The format of decisions.jsonl before signing: every line unsigned."""
+    (paused / "decisions.jsonl").unlink()
     forge_unsigned_approvals(paused)
     before = (paused / "decisions.jsonl").read_bytes()
     for command in (["--resume"], ["--resume", "--approve"]):
@@ -83,7 +92,7 @@ def test_unsigned_approvals_next_to_signed_decisions_are_damage(cli, paused):
     assert cli("run", "--dir", paused, "--resume", "--approve", "q01").returncode == PAUSED
     forge_unsigned_approvals(paused)
     proc = cli("run", "--dir", paused, "--resume", "--approve")
-    assert proc.returncode == DAMAGED and "record 2 is not a signed decision record" in proc.stderr
+    assert proc.returncode == DAMAGED and "record 32 is not a signed decision record" in proc.stderr
     assert rows(paused) == ["q01"] and "Traceback" not in proc.stderr
 
 
@@ -103,15 +112,18 @@ def test_approvals_signed_with_another_key_release_nothing(cli, paused, forgery)
                                           ("decided_at", "2020-01-01T00:00:00Z"), ("qid", "q02")])
 def test_an_edited_decision_releases_nothing(cli, paused, field, value):
     assert cli("run", "--dir", paused, "--resume", "--reject", "q01").returncode == PAUSED
-    record = read_jsonl(paused / "decisions.jsonl")[0]
-    (paused / "decisions.jsonl").write_text(json.dumps({**record, field: value}) + "\n")
+    records = read_jsonl(paused / "decisions.jsonl")
+    edited = [{**r, field: value} if r["kind"] == "decision" else r for r in records]
+    (paused / "decisions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in edited))
     proc = cli("run", "--dir", paused, "--resume", "--approve")
     assert proc.returncode == DAMAGED and "does not carry a valid signature" in proc.stderr
     assert rows(paused) == []
 
 
 def test_a_decision_from_another_run_releases_nothing(tmp_path):
-    Decisions(tmp_path / "decisions.jsonl", "run-a").record("k", "q01", "approved", "sha")
+    decisions = Decisions(tmp_path / "decisions.jsonl", "run-a")
+    decisions.record_shown("k", "q01", "sha")
+    decisions.record("k", "q01", "approved", "sha")
     with pytest.raises(DamagedRun, match=r"belongs to another run \(run-a\)"):
         Decisions(tmp_path / "decisions.jsonl", "run-b")
 
@@ -122,13 +134,13 @@ def test_approve_still_works_and_every_decision_says_who_and_when(cli, paused):
     assert len(rows(paused)) == 30
     key = load_key(paused, create=False)
     records = read_jsonl(paused / "decisions.jsonl")
-    assert len(records) == 30
-    for record in records:
-        assert record["kind"] == "decision" and record["decision"] == "approved"
+    assert [r["kind"] for r in records] == ["shown"] * 30 + ["decision"] * 30
+    for record in records[30:]:
+        assert record["decision"] == "approved"
         assert record["decided_by"] == os_user() and record["key_id"] == key_id(key)
         decided = datetime.strptime(record["decided_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         assert started - timedelta(seconds=1) <= decided <= datetime.now(timezone.utc)
-        assert record["mac"] == sign(key, record)
+    assert all(record["mac"] == sign(key, record) for record in records)
     path = Path(os.environ[KEY_FILE_ENV])
     assert path.stat().st_mode & 0o777 == 0o600 and path.parent.stat().st_mode & 0o777 == 0o700
 

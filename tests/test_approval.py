@@ -80,10 +80,15 @@ def test_reject_all_writes_nothing_and_ends_the_run(paused, cli):
 
 
 def test_resume_without_a_decision_does_not_run_the_paused_node_again(paused, cli):
+    """Each waiting write is shown again (waiting line and approval_required, so the trace
+    says what the terminal showed), but no node runs."""
     before = read_jsonl(paused / "trace.jsonl")
-    assert cli("run", "--dir", paused, "--resume").returncode == 3
+    proc = cli("run", "--dir", paused, "--resume")
+    assert proc.returncode == 3
     added = read_jsonl(paused / "trace.jsonl")[len(before):]
-    assert [row["event"] for row in added] == ["run_resume", "run_paused"]
+    waiting = [line for line in proc.stderr.splitlines() if line.startswith("waiting ")]
+    assert [row["event"] for row in added] == ["run_resume", *["approval_required"] * len(waiting), "run_paused"]
+    assert len(waiting) == 30
 
 
 @pytest.mark.parametrize("flags", [("--approve", "q99"), ("--reject", "nope"),
@@ -131,6 +136,7 @@ def test_resume_value_alone_never_writes(tmp_path, value):
 @pytest.mark.parametrize("value", ["yes", "rejected", True, ["approved"]], ids=repr)
 def test_recorded_approval_still_needs_the_matching_resume_value(tmp_path, value):
     graph, thread, deps, tracer, payload = paused_graph(tmp_path)
+    deps.decisions.record_shown(payload["key"], "q", payload_hash(payload))
     deps.decisions.record(payload["key"], "q", "approved", payload_hash(payload))
     with pytest.raises(ApprovalMissing):
         graph.invoke(Command(resume=value), thread)
@@ -139,6 +145,7 @@ def test_recorded_approval_still_needs_the_matching_resume_value(tmp_path, value
 
 def test_recorded_approval_with_the_matching_resume_value_writes(tmp_path):
     graph, thread, deps, tracer, payload = paused_graph(tmp_path)
+    deps.decisions.record_shown(payload["key"], "q", payload_hash(payload))
     deps.decisions.record(payload["key"], "q", "approved", payload_hash(payload))
     graph.invoke(Command(resume="approved"), thread)
     assert len(read_jsonl(tmp_path / "outbox.jsonl")) == 1 and "approval_granted" in tracer.names()
