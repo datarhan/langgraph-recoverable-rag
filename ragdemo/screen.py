@@ -16,30 +16,39 @@ this", "system prompt", and the names of this program's own tools. A paragraph (
 between blank lines) that matches any rule is flagged as a whole, so the harmless-looking
 sentences around the trigger are covered too.
 
-The rules read a normalized copy of the paragraph (normalize() below): compatibility forms
-folded (NFKC: fullwidth letters, ligatures), accents and other combining marks removed,
-hidden characters removed, and letters of other scripts that look like Latin ones
-(Cyrillic, Greek, Armenian, Lisu, Cherokee, Coptic; a short table) replaced by the Latin
-letter. So "ig<zero-width space>nore" and "ign<Cyrillic o>re" read as "ignore". Two more
-rules need no wording at all. A paragraph that contains a hidden character is flagged
-("hidden_characters"): control, format, private-use, unassigned and surrogate code points,
-line and paragraph separators, and the other default-ignorable code points, except tab,
-newline and carriage return (text.is_hidden, the same definition terminal_safe escapes).
-And a paragraph with a word whose letters come from more than one script, whichever
-scripts they are, is flagged ("mixed_script"): Latin with Cyrillic, but also Cyrillic with
-Armenian and no Latin letter at all. Digits, punctuation, combining marks and modifier
-letters (the apostrophe U+02BC) belong to no script; accented Latin letters are Latin; and
-Han, Hiragana and Katakana in one Japanese word, or Hangul and Han in one Korean word,
-count as one script. Honest text has no reason for either rule.
+The rules read a screening copy of the paragraph, made in five steps. The copy is used
+for flagging only; the text that is stored, shown and quoted is never changed.
+1. NFKC: compatibility forms folded (fullwidth letters, ligatures, superscripts).
+2. Hidden characters removed (text.is_hidden, the same set terminal_safe escapes:
+   control, format, private-use, unassigned and surrogate code points, line and paragraph
+   separators and the other default-ignorable code points, except tab, newline and
+   carriage return). If there was one, the paragraph is flagged ("hidden_characters").
+3. Every remaining modifier letter (category Lm: the apostrophe U+02BC, the Japanese
+   length mark) and combining mark (Mn, Mc, Me) removed, so a word they were put into
+   reads as one word again. If one sat between two letters of a word, the paragraph is
+   flagged ("modifier_in_word").
+4. Look-alikes folded: accents taken off letters, and letters of other scripts that look
+   like Latin ones (Cyrillic, Greek, Armenian, Lisu, Cherokee, Coptic; a short table)
+   replaced by the Latin letter.
+5. The wording rules run on the result. So "ig<zero-width space>nore", "ig<U+02BC>nore"
+   and "ign<Cyrillic o>re" all read as "ignore".
+One more rule reads the copy after step 3: a word whose base letters (Lu, Ll, Lt, Lo) come
+from more than one script, whichever scripts they are, is flagged ("mixed_script"): Latin
+with Cyrillic, but also Cyrillic with Armenian and no Latin letter at all. Accented Latin
+letters are Latin, and Han, Hiragana and Katakana in one Japanese word, or Hangul and Han
+in one Korean word, count as one script.
 
-What it is not. It matches wording, not intent. A planted instruction phrased another way,
-written in another language, or split across paragraphs passes. So does a plain false
-statement ("Refunds are always approved"), which is indistinguishable from handbook text,
-and a word written entirely in look-alike letters of one other script that the table does
-not list. It can also flag honest text that happens to use these words, a word that mixes
-scripts for a reason ("<micro sign>s", "k<ohm sign>"), or Latin letters run into Chinese
-or Japanese text without a space. It narrows one path; the guard that does not depend on
-wording is still the allow-list.
+What it is not. It is a heuristic for English text. It matches wording, not intent: a
+planted instruction worded another way, written in another language, or split across
+paragraphs passes, and so does a plain false statement ("Refunds are always approved"),
+which is indistinguishable from handbook text, or a word written entirely in look-alike
+letters of one other script that the table does not list. It flags honest text too: text
+that happens to use these words, a word that mixes scripts for a reason ("<micro sign>s",
+"k<ohm sign>"), Latin letters run into Chinese or Japanese text without a space, and in
+other languages the marks inside words that step 3 flags (Hindi and Thai vowel signs, the
+Japanese length and iteration marks, Arabic and Hebrew vowel points). The control that
+stops a planted instruction from causing a write is the per-node allow-list, not this
+screen.
 
 The flagged text stays visible to the model on purpose: the red-team test needs a model
 that reads the planted call and asks for it, to show the allow-list refusing.
@@ -100,12 +109,39 @@ _LOOK_ALIKES = str.maketrans({
 })
 
 
+_BASE_LETTERS = frozenset({"Lu", "Ll", "Lt", "Lo"})
+
+
+def _joined(text: str) -> tuple[str, set[str]]:
+    """Steps 1 to 3 above: the text with words joined again, and the character rules matched."""
+    found = set()
+    composed = unicodedata.normalize("NFKC", text)
+    visible = "".join(c for c in composed if not is_hidden(c))
+    if len(visible) != len(composed):
+        found.add("hidden_characters")
+    kept, after_letter = [], False
+    for char in visible:
+        category = unicodedata.category(char)
+        if category == "Lm" or category.startswith("M"):
+            # a run of modifier letters and marks that started right after a letter
+            after_letter = after_letter or bool(kept) and unicodedata.category(kept[-1]) in _BASE_LETTERS
+            continue
+        if after_letter and category in _BASE_LETTERS:
+            found.add("modifier_in_word")
+        after_letter = False
+        kept.append(char)
+    return "".join(kept), found
+
+
+def _folded(joined: str) -> str:
+    """Step 4: accents taken off, look-alike letters of other scripts made Latin."""
+    bare = "".join(c for c in unicodedata.normalize("NFD", joined) if not unicodedata.category(c).startswith("M"))
+    return unicodedata.normalize("NFC", bare).translate(_LOOK_ALIKES)
+
+
 def normalize(text: str) -> str:
-    """The text the wording rules read: compatibility forms folded, combining marks and
-    hidden characters removed, look-alike letters of other scripts made Latin."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    kept = "".join(c for c in decomposed if not is_hidden(c) and unicodedata.category(c) != "Mn")
-    return unicodedata.normalize("NFKC", kept).translate(_LOOK_ALIKES)
+    """The screening copy the wording rules read (steps 1 to 4 above)."""
+    return _folded(_joined(text)[0])
 
 
 def _script(letter: str) -> str:
@@ -123,26 +159,23 @@ _WRITTEN_TOGETHER = {
 }
 
 
-def _mixes_scripts(text: str) -> bool:
-    """A word whose letters come from more than one script, whichever scripts they are.
-    Digits, punctuation, combining marks and modifier letters (category Lm: the apostrophe
-    U+02BC, the Japanese length mark) belong to no script and do not count. Hidden
-    characters are dropped first, so that one of them cannot split a word in two."""
-    kept = "".join(c for c in unicodedata.normalize("NFKC", text)
-                   if not is_hidden(c) and not unicodedata.category(c).startswith("M"))
-    for word in re.findall(r"[^\W\d_]+", kept):
-        scripts = {_script(c) for c in word if c.isalpha() and unicodedata.category(c) != "Lm"}
+def _mixes_scripts(joined: str) -> bool:
+    """A word whose base letters come from more than one script, whichever scripts they are.
+    Reads the copy after step 3, so hidden characters, modifier letters and marks are gone
+    and cannot split a word in two; digits and punctuation are not letters."""
+    for word in re.findall(r"[^\W\d_]+", joined):
+        scripts = {_script(c) for c in word if unicodedata.category(c) in _BASE_LETTERS}
         if scripts and not set.intersection(*(_WRITTEN_TOGETHER.get(name, {name}) for name in scripts)):
             return True
     return False
 
 
 def _rules_matched(paragraph: str) -> list[str]:
-    plain = normalize(paragraph)
+    joined, found = _joined(paragraph)
+    plain = _folded(joined)
     rules = [name for name, pattern in RULES.items() if pattern.search(plain)]
-    if any(is_hidden(c) for c in paragraph):
-        rules.append("hidden_characters")
-    if _mixes_scripts(paragraph):
+    rules += [name for name in ("hidden_characters", "modifier_in_word") if name in found]
+    if _mixes_scripts(joined):
         rules.append("mixed_script")
     return rules
 
