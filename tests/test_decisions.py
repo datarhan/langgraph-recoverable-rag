@@ -12,8 +12,9 @@ S7 delivered before approval was required             finish, 1 row     finish, 
 S8 decision on record is about other content          still waiting     write (new decision)   no write (new decision)
 S9 approved, append wrote half a line and failed      write (retry), file whole           as S2
 
-A decision is one line of decisions.jsonl: the write's key, a hash of exactly what the
-reviewer was shown, and "approved" or "rejected". That file is the only authority.
+A decision is one signed line of decisions.jsonl: the write's key, a hash of exactly what
+the reviewer was shown, "approved" or "rejected", who and when, and an HMAC made with the
+approval key (test_approval_key.py covers the signature). That file is the only authority.
 
 "refused" for a named id is exit 2 before anything is done; for the all form the write is
 left untouched and reported. The first recorded decision is final.
@@ -30,7 +31,8 @@ from conftest import REPO, read_jsonl
 from ragdemo import jsonl
 from ragdemo import outbox as outbox_module
 from ragdemo import runner
-from ragdemo.decisions import Decisions, payload_hash
+from ragdemo.approval_key import load_key
+from ragdemo.decisions import Decisions, payload_hash, sign
 from ragdemo.errors import DamagedRun, UsageError
 from ragdemo.evaluate import load_questions
 from ragdemo.outbox import idempotency_key
@@ -72,8 +74,12 @@ def names(folder, qid="q01"):
     return [r["event"] for r in read_jsonl(folder / "trace.jsonl") if r.get("qid") == qid]
 
 
+def run_id_of(folder):
+    return json.loads((folder / "run.json").read_text())["run_id"]
+
+
 def key_of(folder, qid="q01"):
-    return idempotency_key(json.loads((folder / "run.json").read_text())["run_id"], qid, "answer")
+    return idempotency_key(run_id_of(folder), qid, "answer")
 
 
 def shown(folder, qid="q01"):
@@ -84,14 +90,16 @@ def shown(folder, qid="q01"):
 
 
 def recorded(folder, qid="q01"):
-    return Decisions(folder / "decisions.jsonl").get(key_of(folder, qid), payload_hash(shown(folder, qid)))
+    return Decisions(folder / "decisions.jsonl", run_id_of(folder)).get(key_of(folder, qid),
+                                                                        payload_hash(shown(folder, qid)))
 
 
 def record(folder, decision, **changed):
     """The state a crash leaves right after a decision reached the disk and before the node ran.
     `changed` alters the payload the decision is about."""
     payload = {**shown(folder), **changed}
-    Decisions(folder / "decisions.jsonl").record(key_of(folder), "q01", decision, payload_hash(payload))
+    Decisions(folder / "decisions.jsonl", run_id_of(folder)).record(key_of(folder), "q01", decision,
+                                                                    payload_hash(payload))
 
 
 @pytest.fixture
@@ -416,10 +424,15 @@ def test_append_that_cannot_be_rolled_back_stops_the_batch(tmp_path, monkeypatch
 # --- the decision record itself ---------------------------------------------------------------
 
 def test_unknown_decision_value_in_the_file_is_damage_not_an_approval(s1):
+    """Even with a valid signature: only someone holding the key could write it, and still it is
+    not read as an approval."""
+    record(s1, "rejected", answer="another answer")  # one genuine signed record in the file
+    genuine = read_jsonl(s1 / "decisions.jsonl")[-1]
+    maybe = {**genuine, "payload_sha256": payload_hash(shown(s1)), "decision": "maybe"}
+    maybe["mac"] = sign(load_key(s1, create=False), maybe)
     with open(s1 / "decisions.jsonl", "a") as f:
-        f.write(json.dumps({"key": key_of(s1), "qid": "q01", "payload_sha256": payload_hash(shown(s1)),
-                            "decision": "maybe"}) + "\n")
-    with pytest.raises(DamagedRun, match="decisions.jsonl"):
+        f.write(json.dumps(maybe) + "\n")
+    with pytest.raises(DamagedRun, match="decisions.jsonl record 2 holds no valid decision"):
         resume(s1, approve=True)
     assert rows(s1) == []
 
@@ -466,13 +479,13 @@ def test_decision_is_on_disk_before_the_write_it_allows(s1, monkeypatch):
 
 
 def test_first_recorded_decision_wins(tmp_path):
-    decisions = Decisions(tmp_path / "decisions.jsonl")
+    decisions = Decisions(tmp_path / "decisions.jsonl", "run-test")
     decisions.record("k", "q01", "approved", "sha-a")
     with pytest.raises(ValueError):
         decisions.record("k", "q01", "rejected", "sha-a")
     with pytest.raises(ValueError):
         decisions.record("k2", "q02", "maybe", "sha-b")
-    reloaded = Decisions(tmp_path / "decisions.jsonl")
+    reloaded = Decisions(tmp_path / "decisions.jsonl", "run-test")
     assert reloaded.get("k", "sha-a") == "approved" and reloaded.get("k", "sha-other") is None
 
 

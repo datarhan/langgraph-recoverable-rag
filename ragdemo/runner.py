@@ -7,6 +7,7 @@ from pathlib import Path
 from langgraph.types import Command
 
 from ragdemo import manifest
+from ragdemo.approval_key import load_key
 from ragdemo.budget import Budget, BudgetExceeded
 from ragdemo.checkpoints import newest_checkpoint_ns, open_checkpoints
 from ragdemo.errors import UsageError
@@ -62,8 +63,14 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
         # requires approval, only an approval lets its writes through.
         stricter = require_approval and not stored["require_approval"]
         stored["require_approval"] = stored["require_approval"] or require_approval
+        if stored["require_approval"] or approve or reject:
+            # A key that cannot be trusted stops the run before it writes. Not made here: a run
+            # that holds signed decisions needs the key that signed them (decisions.py).
+            load_key(folder, create=False)
     else:
         provider = make_provider(provider_name or "scripted")
+        if require_approval:
+            load_key(folder, create=True)  # made now, so a key that cannot be used stops the run first
         stored = manifest.create(folder, questions, provider.name, getattr(provider, "model", None),
                                  require_approval)
     run_id = stored["run_id"]

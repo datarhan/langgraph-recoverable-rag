@@ -31,6 +31,15 @@ def checkout_stays_clean():
     assert _checkout_files() == before
 
 
+@pytest.fixture(scope="session", autouse=True)
+def approval_key_in_a_temp_folder(tmp_path_factory):
+    """Approval decisions are signed with a key that lives outside the run folder, by default
+    ~/.ragdemo/approval.key. The tests, and every process they start, use one in pytest's
+    temp folder instead (each xdist worker has its own), so a test run never touches ~."""
+    os.environ["RAGDEMO_APPROVAL_KEY_FILE"] = str(tmp_path_factory.mktemp("approval-key") / "ragdemo" / "approval.key")
+    yield
+
+
 def run_cli(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
     """Run `python -m ragdemo ...` the way a user would, with no API key."""
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
