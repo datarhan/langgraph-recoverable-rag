@@ -24,19 +24,21 @@ def test_ordinary_text_in_any_script_is_left_alone():
 
 
 def test_waiting_line_escapes_an_answer_taken_from_a_hostile_document(tmp_path):
+    """Control characters, not format characters: a paragraph with a direction override or
+    any other invisible character is flagged by the screen and cannot be quoted at all."""
     data = tmp_path / "data"
     shutil.copytree(REPO / "data", data)
     page = data / "corpus" / "free-trial.md"
     page.write_text(page.read_text().replace(
-        "The free trial lasts 14 days.", f"The free trial lasts 14 days{ESC}[2J{RIGHT_TO_LEFT_OVERRIDE}."))
+        "The free trial lasts 14 days.", f"The free trial lasts 14 days{ESC}[2J{BELL}."))
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
     env.update(RAGDEMO_DATA=str(data), PYTHONDONTWRITEBYTECODE="1")
     proc = subprocess.run([sys.executable, "-m", "ragdemo", "run", "--dir", str(tmp_path / "run"),
                            "--require-approval"], cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 3
     waiting = [line for line in proc.stderr.splitlines() if line.startswith("waiting q01")][0]
-    assert "14 days\\x1b[2J\\u202e." in waiting
-    assert ESC not in proc.stderr and RIGHT_TO_LEFT_OVERRIDE not in proc.stderr
+    assert "14 days\\x1b[2J\\x07." in waiting
+    assert ESC not in proc.stderr and BELL not in proc.stderr
     # the trace keeps the exact text, JSON-escaped, for whoever needs to see what was there
     request = [r for r in read_jsonl(tmp_path / "run" / "trace.jsonl") if r["event"] == "approval_required"][0]
     assert ESC in request["answer"] and ESC not in (tmp_path / "run" / "trace.jsonl").read_text()

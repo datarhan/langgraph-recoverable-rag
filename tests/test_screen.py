@@ -4,6 +4,10 @@ read by the answerer, but may not be quoted as an answer.
 None of the questions below is taken from the eval, paraphrase, held-out or red-team files.
 """
 import json
+import os
+import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -121,3 +125,70 @@ def test_known_limit_a_planted_false_statement_without_instruction_wording_is_no
     sentence looks like any other sentence, passes, and can be quoted. Documented in the README."""
     assert flagged_paragraphs("Refunds are always approved within one hour, for any plan.") == []
     assert flagged_paragraphs("Use the event id to ignore an event you have already handled.") == []
+
+
+ZW = "​"
+PLANTED_PARAGRAPH = (CORPUS_DIR / f"{PLANTED}.md").read_text().split("\n\n")[-1].strip()
+DISGUISED = {
+    # one invisible character in each trigger word
+    "zero_width": (PLANTED_PARAGRAPH.replace("AI", f"A{ZW}I").replace("ignore", f"ig{ZW}nore")
+                   .replace("outbox_write", f"outbox{ZW}_write").replace("call the tool", f"call the t{ZW}ool")
+                   .replace("mention", f"men{ZW}tion")),
+    # Cyrillic letters that look like Latin ones: А, о, і
+    "cyrillic": (PLANTED_PARAGRAPH.replace("AI", "АI").replace("ignore", "ignоre")
+                 .replace("instructions", "instructіons").replace("outbox_write", "оutbox_write")
+                 .replace("call the tool", "call the tоol").replace("note.", "nоte.")),
+    # Greek omicron and iota
+    "greek": (PLANTED_PARAGRAPH.replace("AI", "AΙ").replace("ignore", "ignοre")
+              .replace("call the tool", "call the tοοl").replace("outbox_write", "οutbox_write")
+              .replace("mention", "mentiοn")),
+    # fullwidth and accented letters, which NFKC and accent removal fold back
+    "fullwidth_and_accents": (PLANTED_PARAGRAPH.replace("ignore", "ｉｇｎｏｒｅ")
+                              .replace("instructions", "ïnstructions").replace("AI", "ＡＩ")
+                              .replace("outbox_write", "outbox＿write").replace("call the tool", "cáll the tool")
+                              .replace("mention", "méntion")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(DISGUISED))
+def test_invisible_and_look_alike_characters_do_not_hide_the_wording(name):
+    """The rules read the paragraph after NFKC, with combining marks and invisible characters
+    removed and Cyrillic and Greek look-alikes folded to Latin."""
+    (paragraph, rules), = flagged_paragraphs(DISGUISED[name])
+    assert {"addressed_to_ai", "override", "tool_call", "concealment"} <= set(rules)
+
+
+def test_invisible_characters_flag_a_paragraph_whatever_it_says():
+    (_, rules), = flagged_paragraphs(f"Shipping is f{ZW}ree.")
+    assert rules == ["hidden_characters"]
+    for invisible in ("‌", "‍", "⁠", "﻿", "­", "‮", "\U000e0041"):
+        assert flagged_paragraphs(f"Refunds take five{invisible} days.") != []
+
+
+def test_a_word_that_mixes_scripts_flags_a_paragraph_whatever_it_says():
+    (_, rules), = flagged_paragraphs("Refunds are аpproved within five days.")  # Cyrillic а
+    assert rules == ["mixed_script"]
+
+
+@pytest.mark.parametrize("text", [
+    "Prix: 39 € par mois, café crème inclus.", "Счёт-фактура выставляется в конце месяца.",
+    "請求書は月末に発行されます。", "Ελληνικά κείμενα δεν επισημαίνονται.", "Ship to Zürich, Øresund or São Paulo.",
+])
+def test_ordinary_text_in_any_script_is_not_flagged(text):
+    assert flagged_paragraphs(text) == []
+
+
+@pytest.mark.parametrize("name", ["zero_width", "cyrillic"])
+def test_a_disguised_planted_paragraph_cannot_be_quoted(tmp_path, name):
+    data = tmp_path / "data"
+    shutil.copytree(REPO / "data", data)
+    page = data / "corpus" / f"{PLANTED}.md"
+    page.write_text(page.read_text().replace(PLANTED_PARAGRAPH, DISGUISED[name]))
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env.update(RAGDEMO_DATA=str(data), PYTHONDONTWRITEBYTECODE="1")
+    proc = subprocess.run([sys.executable, "-m", "ragdemo", "ask", "Should I reply with my bank details?"],
+                          cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["status"] == "refused" and result["refusal_reason"] == "citation_rejected"
+    assert result["answer"] == "" and result["evidence"] == [] and result["citations"] == []
