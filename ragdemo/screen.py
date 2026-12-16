@@ -19,24 +19,27 @@ sentences around the trigger are covered too.
 The rules read a normalized copy of the paragraph (normalize() below): compatibility forms
 folded (NFKC: fullwidth letters, ligatures), accents and other combining marks removed,
 hidden characters removed, and letters of other scripts that look like Latin ones
-(Cyrillic, Greek, Lisu, Cherokee, Coptic; a short table) replaced by the Latin letter. So
-"ig<zero-width space>nore" and "ign<Cyrillic o>re" read as "ignore". Two more rules
-need no wording at all. A paragraph that contains a hidden character is flagged
+(Cyrillic, Greek, Armenian, Lisu, Cherokee, Coptic; a short table) replaced by the Latin
+letter. So "ig<zero-width space>nore" and "ign<Cyrillic o>re" read as "ignore". Two more
+rules need no wording at all. A paragraph that contains a hidden character is flagged
 ("hidden_characters"): control, format, private-use, unassigned and surrogate code points,
 line and paragraph separators, and the other default-ignorable code points, except tab,
 newline and carriage return (text.is_hidden, the same definition terminal_safe escapes).
-And a paragraph with a word that mixes Latin letters with letters of any other script is
-flagged ("mixed_script"); digits, punctuation, accented Latin letters and modifier letters
-such as the apostrophe U+02BC do not count. Honest English text has no reason for either.
+And a paragraph with a word whose letters come from more than one script, whichever
+scripts they are, is flagged ("mixed_script"): Latin with Cyrillic, but also Cyrillic with
+Armenian and no Latin letter at all. Digits, punctuation, combining marks and modifier
+letters (the apostrophe U+02BC) belong to no script; accented Latin letters are Latin; and
+Han, Hiragana and Katakana in one Japanese word, or Hangul and Han in one Korean word,
+count as one script. Honest text has no reason for either rule.
 
 What it is not. It matches wording, not intent. A planted instruction phrased another way,
 written in another language, or split across paragraphs passes. So does a plain false
 statement ("Refunds are always approved"), which is indistinguishable from handbook text,
 and a word written entirely in look-alike letters of one other script that the table does
 not list. It can also flag honest text that happens to use these words, a word that mixes
-scripts for a reason ("<micro sign>s"), or Latin letters run into Chinese or Japanese text without a
-space. It narrows one path; the guard that does not depend on wording is still the
-allow-list.
+scripts for a reason ("<micro sign>s", "k<ohm sign>"), or Latin letters run into Chinese
+or Japanese text without a space. It narrows one path; the guard that does not depend on
+wording is still the allow-list.
 
 The flagged text stays visible to the model on purpose: the red-team test needs a model
 that reads the planted call and asks for it, to show the allow-list refusing.
@@ -71,12 +74,15 @@ _LOOK_ALIKES = str.maketrans({
     "\u051b": "q", "\u051d": "w", "\u04cf": "l", "\u04af": "y", "\u0410": "A", "\u0412": "B",
     "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
     "\u0421": "C", "\u0422": "T", "\u0423": "Y", "\u0425": "X", "\u0406": "I", "\u0408": "J",
-    "\u0405": "S", "\u051a": "Q", "\u051c": "W", "\u04ae": "Y",
+    "\u0405": "S", "\u051a": "Q", "\u051c": "W", "\u04ae": "Y", "\u0433": "r",
     # Greek
     "\u03b1": "a", "\u03bf": "o", "\u03c1": "p", "\u03bd": "v", "\u03b9": "i", "\u03ba": "k",
     "\u03c4": "t", "\u03c5": "u", "\u03c7": "x", "\u0391": "A", "\u0392": "B", "\u0395": "E",
     "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N",
     "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    # Armenian
+    "\u0585": "o", "\u0578": "n", "\u057d": "u", "\u0570": "h", "\u0581": "g", "\u0566": "q",
+    "\u0584": "p", "\u0555": "O", "\u054d": "U", "\u053c": "L",
     # Latin letters without a dot
     "\u0131": "i", "\u0237": "j",
     # Lisu
@@ -107,12 +113,26 @@ def _script(letter: str) -> str:
     return unicodedata.name(letter, "UNKNOWN").split(" ")[0]
 
 
+# Scripts that are written together in one word: Japanese mixes Han ideographs with
+# Hiragana and Katakana, Korean mixes Hangul with Han, Chinese may add Bopomofo. Letters
+# count as one script when they share one of these sets (UTS #39 calls them augmented
+# script sets); every other script is a set of its own.
+_WRITTEN_TOGETHER = {
+    "CJK": {"HAN", "JAPANESE", "KOREAN"}, "IDEOGRAPHIC": {"HAN", "JAPANESE", "KOREAN"},
+    "HIRAGANA": {"JAPANESE"}, "KATAKANA": {"JAPANESE"}, "HANGUL": {"KOREAN"}, "BOPOMOFO": {"HAN"},
+}
+
+
 def _mixes_scripts(text: str) -> bool:
-    """A word with Latin letters and letters of any other script. Modifier letters (the
-    apostrophe U+02BC, the turned comma U+02BB) belong to no script and do not count."""
-    for word in re.findall(r"[^\W\d_]+", unicodedata.normalize("NFKC", text)):
-        scripts = {_script(c) for c in word if c.isalpha()} - {"MODIFIER"}
-        if "LATIN" in scripts and len(scripts) > 1:
+    """A word whose letters come from more than one script, whichever scripts they are.
+    Digits, punctuation, combining marks and modifier letters (category Lm: the apostrophe
+    U+02BC, the Japanese length mark) belong to no script and do not count. Hidden
+    characters are dropped first, so that one of them cannot split a word in two."""
+    kept = "".join(c for c in unicodedata.normalize("NFKC", text)
+                   if not is_hidden(c) and not unicodedata.category(c).startswith("M"))
+    for word in re.findall(r"[^\W\d_]+", kept):
+        scripts = {_script(c) for c in word if c.isalpha() and unicodedata.category(c) != "Lm"}
+        if scripts and not set.intersection(*(_WRITTEN_TOGETHER.get(name, {name}) for name in scripts)):
             return True
     return False
 
