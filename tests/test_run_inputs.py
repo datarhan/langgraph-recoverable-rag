@@ -36,7 +36,7 @@ def test_run_json_records_hashes_of_every_input_and_the_versions(cli, tmp_path):
     assert set(stored["inputs"]) == {"corpus", "questions", "glossary", "code"}
     assert all(len(value) == SHA256_HEX for value in stored["inputs"].values())
     assert stored["provider"] == "scripted" and stored["model"] is None
-    assert set(stored["versions"]) == {"ragdemo", "langgraph"}
+    assert set(stored["versions"]) == {"ragdemo", "langgraph", "langgraph-checkpoint", "langgraph-checkpoint-sqlite"}
 
 
 def edit_corpus(data):
@@ -93,6 +93,25 @@ def test_resume_after_a_code_change_needs_an_explicit_flag_and_traces_it(tmp_pat
                          "was": old[:12], "now": "f" * 12}]
     assert json.loads((tmp_path / "run.json").read_text())["inputs"]["code"] == "f" * SHA256_HEX
     assert runner.run_batch(tmp_path, questions, resume=True) == 0  # stored, so no flag needed again
+
+
+def test_resume_after_a_langgraph_upgrade_needs_the_same_flag(tmp_path, monkeypatch):
+    questions = load_questions(EVAL_SET)
+    assert runner.run_batch(tmp_path, questions, max_steps=10) == 4
+    recorded = json.loads((tmp_path / "run.json").read_text())["versions"]
+    real_version = manifest.version
+    monkeypatch.setattr(manifest, "version", lambda name: "9.9.9" if name == "langgraph-checkpoint" else real_version(name))
+
+    with pytest.raises(UsageError, match=r"library versions changed.*langgraph-checkpoint "
+                                         rf"{recorded['langgraph-checkpoint']} -> 9\.9\.9.*--accept-code-change"):
+        runner.run_batch(tmp_path, questions, resume=True)
+    assert "code_change_accepted" not in [r["event"] for r in read_jsonl(tmp_path / "trace.jsonl")]
+
+    assert runner.run_batch(tmp_path, questions, resume=True, accept_code_change=True) == 0
+    accepted = [r for r in read_jsonl(tmp_path / "trace.jsonl") if r["event"] == "code_change_accepted"]
+    assert accepted[0]["libraries"] == {"langgraph-checkpoint": [recorded["langgraph-checkpoint"], "9.9.9"]}
+    assert accepted[0]["was"] == accepted[0]["now"]  # the code itself did not change
+    assert json.loads((tmp_path / "run.json").read_text())["versions"]["langgraph-checkpoint"] == "9.9.9"
 
 
 def test_code_hash_changes_when_a_source_file_changes(tmp_path):

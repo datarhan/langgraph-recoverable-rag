@@ -8,9 +8,12 @@ and compared when it is resumed.
 
 - corpus, questions, glossary: no override. Changed data means a new run in a
   new folder.
-- code: `--resume --accept-code-change` continues, records the new hash and
-  traces `code_change_accepted`. This exists for one case: a bug stopped the
-  batch, the bug was fixed, and the rest should run on the fixed code.
+- code, and the versions of langgraph, langgraph-checkpoint and
+  langgraph-checkpoint-sqlite (a new version can read the stored checkpoints
+  differently): `--resume --accept-code-change` continues, records the new hash
+  and versions and traces `code_change_accepted`. This exists for one case: a
+  bug stopped the batch, the bug was fixed, and the rest should run on the fixed
+  code.
 - provider and model: stored with the run. A different `--provider` on resume
   is refused; none given means the stored one.
 - require_approval: fixed when the run starts. `--require-approval` on the resume
@@ -42,6 +45,7 @@ from ragdemo.paths import CORPUS_DIR, GLOSSARY
 from ragdemo.runhead import RunHead, SignedRun
 
 DATA_INPUTS = ("corpus", "questions", "glossary")
+LIBRARIES = ("langgraph", "langgraph-checkpoint", "langgraph-checkpoint-sqlite")
 RUN_FILES = ("decisions.jsonl", "outbox.jsonl", "checkpoints.sqlite")
 FIELDS = frozenset({"run_id", "instance", "provider", "model", "require_approval", "inputs", "versions",
                     "key_id", "previous_mac", "mac"})
@@ -81,11 +85,13 @@ def input_hashes(questions: list[dict]) -> dict:
 
 
 def _versions() -> dict:
-    try:
-        langgraph = version("langgraph")
-    except PackageNotFoundError:
-        langgraph = "unknown"
-    return {"ragdemo": ragdemo.__version__, "langgraph": langgraph}
+    found = {"ragdemo": ragdemo.__version__}
+    for name in LIBRARIES:
+        try:
+            found[name] = version(name)
+        except PackageNotFoundError:
+            found[name] = "unknown"
+    return found
 
 
 def create(folder: Path, questions: list[dict], provider_name: str, model: str | None,
@@ -163,12 +169,23 @@ def check_inputs(stored: dict, questions: list[dict], provider_name: str | None,
         raise UsageError(f"--resume refused: {', '.join(changed)} changed since this run started. Its "
                          "finished answers came from the old data; start a new run in another --dir")
     accepted = None
-    if now["code"] != stored["inputs"]["code"]:
+    versions = _versions()
+    recorded = stored["versions"] if isinstance(stored.get("versions"), dict) else {}
+    libraries = {name: [recorded.get(name, "not recorded"), versions[name]] for name in LIBRARIES
+                 if recorded.get(name) != versions[name]}
+    if now["code"] != stored["inputs"]["code"] or libraries:
+        what = ["code changed since this run started (ragdemo/*.py)"] if now["code"] != stored["inputs"]["code"] else []
+        if libraries:
+            what.append("library versions changed since this run started ("
+                        + ", ".join(f"{name} {was} -> {is_now}" for name, (was, is_now) in libraries.items())
+                        + "), and a new version can read the stored checkpoints differently")
         if not accept_code_change:
-            raise UsageError("--resume refused: code changed since this run started (ragdemo/*.py). To "
-                             "finish the run on the current code, add --accept-code-change")
+            raise UsageError(f"--resume refused: {'; '.join(what)}. To finish the run on the current code, "
+                             "add --accept-code-change")
         accepted = {"was": stored["inputs"]["code"][:12], "now": now["code"][:12]}
-        stored["inputs"]["code"], stored["versions"] = now["code"], _versions()
+        if libraries:
+            accepted["libraries"] = libraries
+        stored["inputs"]["code"], stored["versions"] = now["code"], versions
     return accepted
 
 
