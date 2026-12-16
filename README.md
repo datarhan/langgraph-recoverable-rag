@@ -430,9 +430,9 @@ but nothing is written without an approval either way.
 `decisions.jsonl` only grow by one line at a time, so a crash can leave at most
 a last line that is cut short. That line is cut off at the next start (in the
 trace this is recorded as `trace_repaired`). A bad line anywhere else, a
-decision that is not `approved` or `rejected`, or a checkpoint that asks to
-rebuild a Python type this program never stores means the folder was edited or
-the disk is failing: the run stops with exit 5 and changes nothing. A resume
+decision that is not `approved` or `rejected`, or a checkpoint record that is
+of a type this program never writes or asks to rebuild a Python type it never
+stores means the folder was edited or the disk is failing: the run stops with exit 5 and changes nothing. A resume
 reads and checks everything first: `run.json`, the three JSONL files, every
 signature in `decisions.jsonl` and the checkpoint of every question. Only when
 all of that passes does it cut off a torn last line, record an accepted code
