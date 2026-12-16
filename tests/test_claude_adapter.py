@@ -106,6 +106,44 @@ def test_rate_limits_server_errors_and_timeouts_are_retried(claude, monkeypatch,
     assert tracer.names() == ["retry", "retry", "fallback"]
 
 
+def test_a_rate_limit_waits_as_long_as_retry_after_says(claude, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "ratelimit")  # HTTP 429 with retry-after 20
+    tracer = MemoryTracer()
+    plan(claude(), tracer)
+    retries = [row for row in tracer.rows if row["event"] == "retry"]
+    assert [row["backoff_s"] for row in retries] == [20.0, 20.0]
+    assert retries[0]["error"] == "HTTP 429 (retry-after 20 s)"
+
+
+def test_without_retry_after_the_backoff_starts_near_one_second(claude, monkeypatch):
+    monkeypatch.setenv("STUB_MODE", "500")
+    tracer = MemoryTracer()
+    plan(claude(), tracer)
+    first, second = [row["backoff_s"] for row in tracer.rows if row["event"] == "retry"]
+    assert 0.5 <= first < 1.5 and 1.0 <= second < 3.0
+
+
+def test_a_batch_that_falls_back_on_every_call_says_so(tmp_path):
+    folder = tmp_path / "run"
+    proc = stub_cli(tmp_path, "run", "--dir", folder, "--provider", "claude", STUB_MODE="prose")
+    assert proc.returncode == OK, proc.stderr
+    assert ("30 of 30 rows in the outbox rest on replies from the fallback provider, not claude/claude-opus-5-5: "
+            "q01 (planner, answerer, verifier)") in proc.stderr
+    trace = read_jsonl(folder / "trace.jsonl")
+    assert trace[-1]["event"] == "run_done" and trace[-1]["fallbacks"] == 30
+    rows = read_jsonl(folder / "outbox.jsonl")
+    assert {label for row in rows for label in row["answered_by"].values()} == {"scripted-fallback"}
+
+
+def test_max_fallbacks_0_keeps_fallback_answers_out_of_the_outbox(tmp_path):
+    folder = tmp_path / "run"
+    proc = stub_cli(tmp_path, "run", "--dir", folder, "--provider", "claude", "--max-fallbacks", "0",
+                    STUB_MODE="prose")
+    assert proc.returncode == BUDGET
+    assert read_jsonl(folder / "trace.jsonl")[-1]["kind"] == "fallbacks"
+    assert not (folder / "outbox.jsonl").exists()
+
+
 def test_a_wrong_model_name_stops_ask_with_exit_2_and_one_line(tmp_path):
     proc = stub_cli(tmp_path, "ask", "--dir", tmp_path / "ask", "--provider", "claude", "--id", "q01",
                     STUB_MODE="404")

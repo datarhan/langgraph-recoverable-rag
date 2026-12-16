@@ -128,7 +128,8 @@ def test_run_refuses_a_folder_that_already_holds_a_run(cli, tmp_path):
 def test_outbox_rows_have_the_documented_fields(cli, tmp_path):
     cli("run", "--dir", tmp_path)
     rows = read_jsonl(tmp_path / "outbox.jsonl")
-    assert all(set(r) == {"key", "id", "status", "answer", "citations"} for r in rows)
+    assert all(set(r) == {"key", "id", "status", "answer", "citations", "answered_by"} for r in rows)
+    assert {label for r in rows for label in r["answered_by"].values()} == {"scripted"}
     assert [r["id"] for r in rows] == [f"q{n:02d}" for n in range(1, 31)]
     assert json.dumps(rows[0])
 
@@ -155,7 +156,7 @@ def test_question_fails_when_both_providers_are_down_and_resume_retries_it(tmp_p
     trace = read_jsonl(tmp_path / "trace.jsonl")
     assert [r["qid"] for r in trace if r["event"] == "question_failed"] == ["q02"]
     assert trace[-1] == {"seq": len(trace), "event": "run_done", "completed": 29, "rejected": 0,
-                         "failed": 1}
+                         "failed": 1, "fallbacks": 0}
     assert len(outbox_keys(tmp_path)) == 29
 
     monkeypatch.undo()  # the providers are back

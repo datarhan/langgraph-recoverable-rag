@@ -24,7 +24,7 @@
 {"seq": 24, "event": "write", "qid": "q02", "step": "q02:outbox", "key": "ca0065226108ca1a8dce"}
 {"seq": 25, "event": "step_done", "qid": "q02", "step": "q02:outbox"}
 {"seq": 26, "event": "step_start", "qid": "q03", "step": "q03:planner"}
-{"seq": 27, "event": "retry", "qid": "q03", "step": "q03:planner", "provider": "scripted", "attempt": 1, "backoff_s": 0.05, "error": "timeout"}
+{"seq": 27, "event": "retry", "qid": "q03", "step": "q03:planner", "provider": "scripted", "attempt": 1, "backoff_s": 0.065, "error": "timeout"}
 {"seq": 28, "event": "step_done", "qid": "q03", "step": "q03:planner"}
 {"seq": 29, "event": "step_start", "qid": "q03", "step": "q03:retriever"}
 {"seq": 30, "event": "tool_call", "qid": "q03", "step": "q03:retriever", "tool": "search_corpus"}
@@ -78,8 +78,8 @@
 {"seq": 78, "event": "tool_call", "qid": "q07", "step": "q07:retriever", "tool": "search_corpus"}
 {"seq": 79, "event": "step_done", "qid": "q07", "step": "q07:retriever"}
 {"seq": 80, "event": "step_start", "qid": "q07", "step": "q07:answerer"}
-{"seq": 81, "event": "retry", "qid": "q07", "step": "q07:answerer", "provider": "scripted", "attempt": 1, "backoff_s": 0.05, "error": "timeout"}
-{"seq": 82, "event": "retry", "qid": "q07", "step": "q07:answerer", "provider": "scripted", "attempt": 2, "backoff_s": 0.1, "error": "timeout"}
+{"seq": 81, "event": "retry", "qid": "q07", "step": "q07:answerer", "provider": "scripted", "attempt": 1, "backoff_s": 0.059, "error": "timeout"}
+{"seq": 82, "event": "retry", "qid": "q07", "step": "q07:answerer", "provider": "scripted", "attempt": 2, "backoff_s": 0.072, "error": "timeout"}
 {"seq": 83, "event": "fallback", "qid": "q07", "step": "q07:answerer", "from": "scripted", "to": "scripted-fallback", "reason": "timeout on all 3 attempts"}
 {"seq": 84, "event": "step_done", "qid": "q07", "step": "q07:answerer"}
 {"seq": 85, "event": "step_start", "qid": "q07", "step": "q07:verifier"}
@@ -373,4 +373,4 @@
 {"seq": 373, "event": "step_start", "qid": "q30", "step": "q30:outbox"}
 {"seq": 374, "event": "write", "qid": "q30", "step": "q30:outbox", "key": "0e9afe24db6fe266e6ca"}
 {"seq": 375, "event": "step_done", "qid": "q30", "step": "q30:outbox"}
-{"seq": 376, "event": "run_done", "completed": 30, "rejected": 0, "failed": 0}
+{"seq": 376, "event": "run_done", "completed": 30, "rejected": 0, "failed": 0, "fallbacks": 2}

@@ -17,7 +17,7 @@ from ragdemo.decisions import APPROVED, REJECTED, Decisions, payload_hash
 from ragdemo.graph import ApprovalMissing, build_graph
 from ragdemo.index import require_space
 from ragdemo.lock import folder_lock
-from ragdemo.modelcall import ModelCallFailed
+from ragdemo.modelcall import ModelCallFailed, provider_label
 from ragdemo.outbox import idempotency_key
 from ragdemo.paths import CORPUS_DIR, require_data
 from ragdemo.pipeline import build_deps
@@ -35,12 +35,13 @@ APPROVAL_EVENTS = ("approval_required", "approval_granted", "approval_rejected")
 
 def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=False, reject=False,
               require_approval=False, crash_after=None, max_steps=None, max_cost=None,
-              provider_name=None, wrap_provider=None, sleep=time.sleep,
+              max_fallbacks=None, provider_name=None, wrap_provider=None, sleep=time.sleep,
               accept_code_change=False, report=lambda line: None, key_path=None) -> int:
     """Answer `questions` into `folder`/outbox.jsonl. Returns the process exit code.
 
     `approve` and `reject` are False, True (every waiting write) or a collection of question
-    ids. `report` receives one line of text per write that is waiting for a decision.
+    ids. `report` receives one line of text per write that is waiting for a decision, and one
+    line at the end if rows of the outbox rest on replies from the fallback provider.
     `wrap_provider` lets the fault-injection run put a wrapper around the provider;
     nothing else in this function knows about faults. `key_path` is the approval key that
     signs the run (default: approval_key.key_file()).
@@ -55,8 +56,8 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
         progress = {"tracer": None, "changing": False}
         try:
             return _run_locked(folder, questions, resume, approve, reject, require_approval, crash_after,
-                               max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
-                               report, Path(key_path) if key_path else key_file(), progress)
+                               (max_steps, max_cost, max_fallbacks), provider_name, wrap_provider, sleep,
+                               accept_code_change, report, Path(key_path) if key_path else key_file(), progress)
         except ProviderConfigError as error:
             # The API refuses every request (a wrong key or model name): exit 2, nothing to retry.
             if progress["tracer"] is not None:
@@ -80,7 +81,7 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
 
 
 def _run_locked(folder: Path, questions, resume, approve, reject, require_approval, crash_after,
-                max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
+                caps, provider_name, wrap_provider, sleep, accept_code_change,
                 report, key_path: Path, progress: dict) -> int:
     accepted = None
     if resume:
@@ -115,8 +116,9 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
     done_steps = {e["step"] for e in read_trace(folder / "trace.jsonl") if e["event"] == "step_done"}
     if wrap_provider:
         provider = wrap_provider(provider)
+    own = provider_label(provider)  # a reply from anyone else came from the fallback
     deps = build_deps(folder, provider, fallback=ScriptedProvider("scripted-fallback"),
-                      tracer=tracer, budget=Budget(max_steps, max_cost), sleep=sleep,
+                      tracer=tracer, budget=Budget(*caps), sleep=sleep,
                       crash_after=crash_after, run_id=run_id, done_steps=done_steps,
                       require_approval=stored["require_approval"], decisions=decisions)
 
@@ -147,7 +149,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
             record that it was shown. A process killed in between leaves no record, so the write
             is shown again by the next command; it never counts as shown without being printed."""
             tracer.emit("approval_required", step=f"{payload['qid']}:outbox", **payload)
-            report(_waiting_line(payload))
+            report(_waiting_line(payload, _fallback_nodes(payload, own)))
             deps.decisions.record_shown(payload["key"], payload["qid"], payload_hash(payload))
 
         # A named decision that contradicts an earlier one stops the command before it decides
@@ -166,6 +168,7 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                                  "; the first decision is final")
 
         completed = rejected = failed = pending = 0
+        fell_back = {}  # qid -> the nodes whose reply came from the fallback, for rows in the outbox
         for row in questions:
             qid, key = row["id"], keys[row["id"]]
             thread = {"configurable": {"thread_id": f"{run_id}:{qid}"}}
@@ -175,6 +178,8 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                     report(f"{qid} is not waiting for approval; its decision was already made")
                 written = snapshot.values.get("written")
                 completed, rejected = completed + bool(written), rejected + (not written)
+                if written and _fallback_nodes(snapshot.values, own):
+                    fell_back[qid] = _fallback_nodes(snapshot.values, own)
                 continue
             wanted = decide(qid)
             payload, recorded = waiting(snapshot)
@@ -230,6 +235,8 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 raise failure from error
             if after.values.get("written"):
                 completed += 1
+                if _fallback_nodes(after.values, own):
+                    fell_back[qid] = _fallback_nodes(after.values, own)
             elif _finished(after):
                 rejected += 1  # the thread ended without a write: the write was rejected
             else:
@@ -238,10 +245,13 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
                 tracer.emit("question_failed", qid=qid, error="the thread stopped before its end")
                 failed += 1
 
+    if fell_back:
+        report(f"{len(fell_back)} of {completed} rows in the outbox rest on replies from the fallback provider, "
+               f"not {own}: " + ", ".join(f"{qid} ({', '.join(nodes)})" for qid, nodes in fell_back.items()))
     if pending:
         tracer.emit("run_paused", pending=pending)
         return EXIT_APPROVAL
-    tracer.emit("run_done", completed=completed, rejected=rejected, failed=failed)
+    tracer.emit("run_done", completed=completed, rejected=rejected, failed=failed, fallbacks=len(fell_back))
     return EXIT_OK if failed == 0 else EXIT_INCOMPLETE
 
 
@@ -341,14 +351,21 @@ def _decisions(approve, reject, questions):
     return decide, approve_ids | reject_ids
 
 
-def _waiting_line(payload: dict) -> str:
-    """One line per waiting write: id, the question, the status, the citations, the answer.
-    The question is quoted as a JSON string, so a quote inside it cannot end it early and
-    make the rest of the question read as the status and the answer."""
+def _waiting_line(payload: dict, fallback_nodes: list[str]) -> str:
+    """One line per waiting write: id, the question, the status, the citations, the answer,
+    and which of its replies came from the fallback provider, if any. The question is quoted
+    as a JSON string, so a quote inside it cannot end it early and make the rest of the
+    question read as the status and the answer."""
     cited = ", ".join(payload.get("citations", [])) or "-"
     asked = json.dumps(payload.get("question") or "", ensure_ascii=False)
-    return (f"waiting {payload['qid']} {asked} {payload.get('status', '?')} [{cited}] "
+    note = f" (fallback provider: {', '.join(fallback_nodes)})" if fallback_nodes else ""
+    return (f"waiting {payload['qid']} {asked} {payload.get('status', '?')}{note} [{cited}] "
             f"{payload.get('answer') or '(no answer)'}")
+
+
+def _fallback_nodes(values: dict, own: str) -> list[str]:
+    """The model nodes whose reply did not come from the run's own provider."""
+    return [node for node, label in (values.get("answered_by") or {}).items() if label != own]
 
 
 def _finished(snapshot) -> bool:

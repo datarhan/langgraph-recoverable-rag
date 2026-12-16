@@ -38,6 +38,7 @@ class State(TypedDict, total=False):
     writes: list[dict]       # writes carried out at a model's request (should stay empty)
     result: dict             # status, answer, citations, evidence, refusal_reason
     written: bool            # False when the write was rejected at the approval pause
+    answered_by: dict        # model node -> the provider (and model) whose reply it used
 
 
 @dataclass
@@ -58,9 +59,14 @@ class Deps:
 def build_graph(deps: Deps | None, checkpointer=None):
     """Compile the graph. `deps` may be None when the graph is only drawn."""
 
+    def answered(state: State, node: str) -> dict:
+        """Who gave the reply this node just used: the run's provider, or the fallback."""
+        return {**state.get("answered_by", {}), node: deps.call_model.answered_by}
+
     def planner(state: State, step: str) -> dict:
         request = ModelRequest("planner", state["qid"], step, state["question"])
-        return {"plan": deps.call_model(request, PlanOut).model_dump()}
+        plan = deps.call_model(request, PlanOut)
+        return {"plan": plan.model_dump(), "answered_by": answered(state, "planner")}
 
     def retriever(state: State, step: str) -> dict:
         call = ToolCall.model_validate(state["plan"]["tool_call"])
@@ -81,6 +87,7 @@ def build_graph(deps: Deps | None, checkpointer=None):
         passages = state["retrieved"] + state["neighbours"]
         request = ModelRequest("answerer", state["qid"], step, state["question"], chunks=tuple(passages))
         draft = deps.call_model(request, AnswerOut)
+        by = answered(state, "answerer")
         blocked, writes = [], []
         for call in draft.tool_calls:  # whatever the model asked for goes through the guard
             try:
@@ -88,7 +95,7 @@ def build_graph(deps: Deps | None, checkpointer=None):
             except ToolBlocked:
                 blocked.append({"tool": call.tool, "reason": "not_on_allow_list",
                                 "origin": _origin(call, passages)})
-        return {"draft": draft.model_dump(), "blocked": blocked, "writes": writes}
+        return {"draft": draft.model_dump(), "blocked": blocked, "writes": writes, "answered_by": by}
 
     def verifier(state: State, step: str) -> dict:
         draft = AnswerOut.model_validate(state["draft"])
@@ -107,12 +114,14 @@ def build_graph(deps: Deps | None, checkpointer=None):
         request = ModelRequest("verifier", state["qid"], step, state["question"], chunks=cited,
                                draft=state["draft"],
                                extra={"unknown_terms": state.get("unknown_terms", [])})
-        if not deps.call_model(request, VerdictOut).supported:
-            return {"result": _refusal("not_supported")}
+        verdict = deps.call_model(request, VerdictOut)
+        by = answered(state, "verifier")
+        if not verdict.supported:
+            return {"result": _refusal("not_supported"), "answered_by": by}
         evidence = [e.model_dump() for e in draft.evidence]
         return {"result": {"status": "answered", "answer": draft.answer,
                            "citations": list(dict.fromkeys(e["doc_id"] for e in evidence)),
-                           "evidence": evidence, "refusal_reason": None}}
+                           "evidence": evidence, "refusal_reason": None}, "answered_by": by}
 
     def outbox(state: State, step: str) -> dict:
         qid, result = state["qid"], state["result"]
@@ -131,7 +140,7 @@ def build_graph(deps: Deps | None, checkpointer=None):
             # has to agree with it.
             payload = {"qid": qid, "key": key, "question": state["question"],
                        "status": result["status"], "answer": result["answer"],
-                       "citations": result["citations"]}
+                       "citations": result["citations"], "answered_by": state.get("answered_by", {})}
             resumed_with = interrupt(payload)
             decision = deps.decisions.get(key, payload_hash(payload))  # about exactly this content
             if not isinstance(resumed_with, str) or resumed_with != decision:
@@ -142,8 +151,10 @@ def build_graph(deps: Deps | None, checkpointer=None):
             if decision != APPROVED:  # nothing but the exact approval reaches the write below
                 raise ApprovalMissing(f"{qid}: {decision!r} is not an approval")
             deps.tracer.emit("approval_granted", qid=qid, step=step, key=key)
+        # The row says which provider (and model) gave each reply it rests on, so an answer the
+        # fallback gave cannot pass for one from the run's own provider.
         row = {"id": qid, "status": result["status"], "answer": result["answer"],
-               "citations": result["citations"]}
+               "citations": result["citations"], "answered_by": state.get("answered_by", {})}
         deps.outbox.append(key, row, qid, step)
         deps.tracer.emit("write", qid=qid, step=step, key=key)
         return {"written": True}

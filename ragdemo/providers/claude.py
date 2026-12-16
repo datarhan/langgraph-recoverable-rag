@@ -6,13 +6,14 @@ part of this repository: treat it as a starting point. It costs money. Needs
 
 How the outcomes of a request reach ModelCaller:
 - a timeout, a connection error, or HTTP 408, 409, 429 or 5xx: TransientProviderError,
-  tried again with backoff;
+  tried again with backoff, longer if the response has a Retry-After header;
 - HTTP 401, 403 or 404 (a wrong key or model name): ProviderConfigError. The command stops
   with exit 2, because every later call would fail the same way;
 - any other HTTP error: ProviderCallFailed. Not tried again; the fallback provider takes it;
 - a reply cut off at max_tokens, or a refusal: UnusableReply. Traced as schema_reject and
   handled like any reply that fails the schema: repair, then fallback.
 """
+import math
 import os
 
 from ragdemo.providers.base import (ModelRequest, ProviderCallFailed, ProviderConfigError,
@@ -27,6 +28,7 @@ TIMEOUT_S = 120.0
 
 class ClaudeProvider:
     name = "claude"
+    retry_base_s = 1.0  # backoff without a Retry-After: about 1 s, then 2 s
 
     def __init__(self):
         if not os.environ.get("ANTHROPIC_API_KEY"):
@@ -65,8 +67,24 @@ def _status_error(error) -> Exception:
     status = getattr(error, "status_code", None)
     detail = f"HTTP {status}: {str(error)[:200]}"
     if status in (408, 409, 429) or (isinstance(status, int) and status >= 500):
-        return TransientProviderError(f"HTTP {status}")
+        wait = _retry_after(error)
+        return TransientProviderError(f"HTTP {status}" + (f" (retry-after {wait:g} s)" if wait is not None else ""),
+                                      retry_after=wait)
     if status in (401, 403, 404):
         return ProviderConfigError(f"the Anthropic API refused the request ({detail}). Check "
                                    "ANTHROPIC_API_KEY and RAGDEMO_CLAUDE_MODEL")
     return ProviderCallFailed(detail)
+
+
+def _retry_after(error) -> float | None:
+    """Seconds from the Retry-After header of the response. None when there is none, or when
+    it is an HTTP date rather than a number: the normal backoff applies then."""
+    headers = getattr(getattr(error, "response", None), "headers", None) or getattr(error, "headers", None)
+    if not hasattr(headers, "get"):
+        return None
+    value = headers.get("retry-after") or headers.get("Retry-After")
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None

@@ -29,7 +29,7 @@ def build_deps(workdir: Path, provider, fallback=None, tracer=None, budget=None,
     build_index(workdir / "index.sqlite", load_chunks(CORPUS_DIR), degrade=degrade)
     outbox = Outbox(workdir / "outbox.jsonl", tracer, crash_after=crash_after)
     return Deps(
-        call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep),
+        call_model=ModelCaller(provider, fallback, tracer, budget, sleep=sleep, seed=run_id),
         tools=ToolBox(Index(workdir / "index.sqlite"), outbox, tracer, enforce_allow_list),
         outbox=outbox, tracer=tracer, budget=budget, glossary=load_glossary(),
         decisions=decisions, run_id=run_id,

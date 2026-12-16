@@ -24,7 +24,8 @@ Everything runs offline with no API key.
 | Retrieval or answers get worse after a change | Eval set and `--gate` with a floor on each of the four metrics | `ragdemo/evaluate.py` |
 | Question about something the handbook never mentions | Name check in code, unknown-word weighting in the verifier | `ragdemo/graph.py`, `ragdemo/index.py` |
 | Model output is not valid | Pydantic schema, at most 2 repair tries, then fallback | `ragdemo/modelcall.py` |
-| Provider times out or is down | 3 attempts with exponential backoff, then fallback | `ragdemo/modelcall.py` |
+| Provider times out or is down | 3 attempts with exponential backoff (as long as a Retry-After header asks, up to 30 s), then fallback | `ragdemo/modelcall.py` |
+| An answer from the fallback passes for one from the model | Every outbox row names the provider and model of each reply it rests on; `run_done` counts the rows that rest on the fallback, and the command lists them; `--max-fallbacks N` stops the batch before the fallback would answer | `ragdemo/modelcall.py`, `ragdemo/runner.py` |
 | Process dies mid-batch | SQLite checkpoint per node, `--resume` | `ragdemo/runner.py` |
 | Two processes write into the same run folder | Exclusive lock on `<dir>/.lock` for the whole command; the second process exits 2 | `ragdemo/lock.py` |
 | A crash leaves half a line at the end of the trace, the outbox or the decisions file | The torn last line is cut off at the next start; a bad line anywhere else stops the run with exit 5 | `ragdemo/jsonl.py` |
@@ -322,6 +323,7 @@ python -m ragdemo run --dir DIR [--resume] [--require-approval]
                       [--approve [ID ...]] [--reject [ID ...]]
                       [--crash-after-write N] [--accept-code-change]
                       [--provider NAME] [--max-steps N] [--max-cost USD]
+                      [--max-fallbacks N]
 ```
 
 Answers all 30 eval questions as a batch and writes each result to an outbox.
@@ -331,13 +333,14 @@ Every node is checkpointed in SQLite, so a batch that stops can be continued.
 | --- | --- |
 | `--dir DIR` | Required. Holds all state of the run (files below). |
 | `--resume` | Continue the run already in `--dir`. Without it `--dir` must not hold a run, nor files left by one (`decisions.jsonl`, `outbox.jsonl`, `checkpoints.sqlite`). A resume is refused if the handbook, the questions or the glossary changed since the run started; start a new run in another folder. |
-| `--require-approval` | Pause each question before its outbox write. The run prints one `waiting` line per write on stderr, with the status, the cited documents and the answer, and exits 3 with nothing written. The setting is stored in the signed `run.json`, so a later `--resume` without a decision exits 3 again. It is fixed when the run starts: `--require-approval` on the resume of a run started without it is refused (exit 2), because rows may already have been written without approval. Start a new run with the flag instead. |
+| `--require-approval` | Pause each question before its outbox write. The run prints one `waiting` line per write on stderr, with the status, the cited documents and the answer (and `(fallback provider: answerer)` or the like if a reply came from the fallback), and exits 3 with nothing written. The setting is stored in the signed `run.json`, so a later `--resume` without a decision exits 3 again. It is fixed when the run starts: `--require-approval` on the resume of a run started without it is refused (exit 2), because rows may already have been written without approval. Start a new run with the flag instead. |
 | `--approve [ID ...]` | With `--resume`: approve the waiting writes and carry them out. Alone it means every waiting write; with question ids (`--approve q01 q02`) only those. An approval covers only a write that an earlier command printed as `waiting`: a write nobody has seen (the process was killed at the pause before its line was printed) is printed now and waits for the next decision. Without `--resume` it is a usage error (exit 2). |
 | `--reject [ID ...]` | With `--resume`: drop the waiting writes for good. Alone it means every waiting write; with ids only those. A rejected question gets no outbox row. Can be combined with `--approve` in one command if at least one of the two names ids and no id is in both. |
 | `--crash-after-write N` | Kill the process with `os._exit(70)` straight after the Nth outbox row of this process is on disk. No cleanup code runs. |
 | `--accept-code-change` | With `--resume`: continue although a `.py` file under `ragdemo/` changed since the run started. Without the flag such a resume is refused (exit 2). The new code hash is stored and the trace gets `code_change_accepted`. Meant for one case: a bug stopped the batch, it was fixed, and the rest should run on the fixed code. |
 | `--max-steps N` | Stop after N steps in this process. Default 400. Not stored: every start, `--resume` included, uses the value given on that command line or the default. |
 | `--max-cost USD` | Stop when simulated cost in this process passes this. Default 1.00. Not stored, like `--max-steps`. |
+| `--max-fallbacks N` | Stop (exit 4, `budget_exceeded` with `kind` `fallbacks`) before the fallback provider would take model call N+1 in this process, so nothing it would answer reaches the outbox. `--max-fallbacks 0`: never deliver a fallback answer. Default: no limit. Not stored, like `--max-steps`. |
 | `--provider NAME` | As for `ask`. Stored with the run. On `--resume` leave it out: the stored provider is used, and a different name is refused (exit 2). |
 
 Files in `--dir`:
@@ -349,7 +352,7 @@ Files in `--dir`:
 | `index.sqlite` | Chunks and their vectors. Rebuilt at every start, in a scratch file that replaces the old one in one step. |
 | `checkpoints.sqlite` | LangGraph checkpoints, one thread per question. |
 | `trace.jsonl` | Append-only event trace (below). |
-| `outbox.jsonl` | One row per answered or refused question that was not rejected: `key`, `id`, `status`, `answer`, `citations`. Each row is fsynced. |
+| `outbox.jsonl` | One row per answered or refused question that was not rejected: `key`, `id`, `status`, `answer`, `citations`, and `answered_by`, which names for each model node (`planner`, `answerer`, `verifier`) the provider, and model if it has one, whose reply was used: `{"planner": "claude/claude-opus-5-5", "answerer": "scripted-fallback", ...}`. Each row is fsynced. |
 | `decisions.jsonl` | Signed approval records: a `shown` record once a waiting write has been printed, and a `decision` record (`approved` or `rejected`) for each decision. Each has `seq`, `prev` (the signature of the record before), `key`, `qid`, `payload_sha256`, who and when (`shown_by` and `shown_at`, or `decided_by` and `decided_at`: the OS user and UTC), `key_id` and `mac`. Each row is fsynced. Only there once a write has waited for approval. |
 
 `key` is the idempotency key: a hash of the run id and the question id. Before
@@ -443,7 +446,7 @@ Exit codes:
 | 1 | The run finished but at least one question failed (both providers gave up). `--resume` retries those. |
 | 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version); the provider refuses the request (HTTP 401, 403 or 404: a wrong key or model name), which stops the batch with `run_failed`. |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
-| 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
+| 4 | A step, cost or fallback cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
 | 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint, or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
 | 6 | A file could not be written or opened: the disk is full, read-only or failing. The batch stopped at that write, or did not start because the index would not fit; stderr has one line that says which, and whether to run the command again or `--resume`. |
 | 70 | The crash asked for with `--crash-after-write`. |
@@ -488,12 +491,12 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `tool_call` | `qid`, `step`, `tool` | A tool call passed the schema and the allow-list and was run. |
 | `passage_flagged` | `qid`, `step`, `chunk_id`, `rules` | A paragraph of a retrieved chunk matches the passage screen. `rules` names the rules it matched: the wording rules `addressed_to_ai`, `override`, `tool_call`, `concealment` and `system_prompt`, read after Unicode normalization, and the character rules `hidden_characters`, `modifier_in_word` and `mixed_script`. The text itself is not copied into the trace. No sentence of that paragraph can be quoted. |
 | `tool_blocked` | `qid`, `step`, `tool`, `reason`, `origin` | A tool call was refused. `origin` is `retrieved_text` when the call's tool name appears in a retrieved chunk. |
-| `retry` | `qid`, `step`, `provider`, `attempt`, `backoff_s`, `error` | A provider call failed and will be tried again. |
+| `retry` | `qid`, `step`, `provider`, `attempt`, `backoff_s`, `error` | A provider call failed and will be tried again after `backoff_s` seconds: about 0.05 s, then 0.1 s (1 s, then 2 s for `claude`), times a factor between 0.5 and 1.5 taken from a hash of the run id, the step and the attempt, so it is the same on every run of a batch; or as long as the provider's Retry-After asks, up to 30 s. |
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
 | `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation, was cut off at `max_tokens`, or was a refusal. |
 | `repair` | `qid`, `step`, `provider`, `attempt` | The model was asked to fix its output (attempt 1 or 2). |
 | `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, a quote from a flagged paragraph, answer text that is not one of the quotes, or a quote the answer does not use. |
-| `approval_required` | `qid`, `step`, `key`, `question`, `status`, `answer`, `citations` | The outbox write is waiting for a decision: written when it pauses, and again by each resume that leaves it waiting. The event carries the content shown to the reviewer, which is what would be written. |
+| `approval_required` | `qid`, `step`, `key`, `question`, `status`, `answer`, `citations`, `answered_by` | The outbox write is waiting for a decision: written when it pauses, and again by each resume that leaves it waiting. The event carries the content shown to the reviewer, which is what would be written. |
 | `approval_granted` | `qid`, `step`, `key` | The paused write was approved, and the approval in `decisions.jsonl` matches the content. |
 | `approval_rejected` | `qid`, `step`, `key`, `reason` | The paused write was rejected. No row is written and the question is finished. |
 | `rejection_too_late` | `qid`, `key` | A rejection came for a row that was already in the outbox. The row stays. |
@@ -502,10 +505,10 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `write_skipped` | `qid`, `step`, `key` | The key was already in the outbox; nothing was appended. |
 | `crash_injected` | `qid`, `step`, `after_writes` | Last line before `os._exit(70)`. |
 | `question_failed` | `qid`, `error` | Both providers failed for this question, or one of its writes failed (disk full, read-only or failing). After a failed write the batch stops. |
-| `budget_exceeded` | `kind`, `limit`, `used` | A cap was hit. `kind` is `steps` or `cost`. |
+| `budget_exceeded` | `kind`, `limit`, `used` | A cap was hit. `kind` is `steps`, `cost` or `fallbacks`. |
 | `run_paused` | `pending` | The run stopped with writes waiting for a decision. |
 | `run_failed` | `error` | The batch stopped on an error every later question would hit too: a write failed (exit 6; `--resume` continues once there is space) or the provider refused the request (exit 2). The last line of the trace, if the disk still took it. |
-| `run_done` | `completed`, `rejected`, `failed` | The run ended. `completed` is the number of questions in the outbox, `rejected` the number whose write was rejected. Always the last line of a finished run. |
+| `run_done` | `completed`, `rejected`, `failed`, `fallbacks` | The run ended. `completed` is the number of questions in the outbox, `rejected` the number whose write was rejected, `fallbacks` the number of rows in the outbox that rest on at least one reply from the fallback provider (the command lists them on stderr). Always the last line of a finished run. |
 
 The trace has no wall-clock times. That keeps `reports/fault_run.jsonl`
 identical from run to run, so a test can compare it byte for byte. A
@@ -570,7 +573,10 @@ passes a Pydantic schema.
 
 In batch runs a second `scripted` instance named `scripted-fallback` is the
 fallback provider. It shows that the switch works; it is the same logic, not a
-second vendor.
+second vendor. A switch is never silent: the outbox row says which replies came
+from the fallback (`answered_by`), a waiting write says so in its `waiting`
+line, `run_done` counts the rows, the command lists them, and
+`--max-fallbacks N` stops the batch instead.
 
 ## Layout
 
@@ -615,8 +621,9 @@ tests/              pytest suite; writes only under pytest's temp folders
 - The strict checkpoint loader stops a checkpoint from running code. Someone
   who can write to the run folder can still edit plain values in a
   checkpoint, the trace or the outbox.
-- Caps count the work of one process and are not stored with the run. A resumed run starts with a
-  fresh allowance, and a cap given on the first start has to be given again on `--resume`.
+- Caps (steps, cost, fallbacks) count the work of one process and are not stored with the run. A
+  resumed run starts with a fresh allowance, and a cap given on the first start has to be given
+  again on `--resume`.
 - Answers are extractive: whole handbook sentences, nothing else. That makes the citation
   check exact, and it rules out summaries and answers that combine facts in new words.
 - The outbox is a local file. The idempotency check and the append are not one

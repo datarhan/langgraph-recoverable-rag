@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from ragdemo.budget import Budget
-from ragdemo.modelcall import ModelCallFailed, ModelCaller
+from ragdemo.budget import Budget, BudgetExceeded
+from ragdemo.modelcall import RETRY_AFTER_CAP_S, ModelCallFailed, ModelCaller
 from ragdemo.providers.base import ModelRequest, TransientProviderError
 from ragdemo.schemas import PlanOut
 from ragdemo.trace import MemoryTracer
@@ -27,9 +27,10 @@ class Fake:
         return item
 
 
-def caller(primary, fallback=None):
+def caller(primary, fallback=None, seed="adhoc", budget=None):
     tracer, sleeps = MemoryTracer(), []
-    return ModelCaller(primary, fallback, tracer, Budget(), sleep=sleeps.append), tracer, sleeps
+    return (ModelCaller(primary, fallback, tracer, budget or Budget(), sleep=sleeps.append, seed=seed),
+            tracer, sleeps)
 
 
 def test_valid_output_passes_without_events():
@@ -44,7 +45,48 @@ def test_timeout_is_retried_with_growing_backoff():
     call, tracer, sleeps = caller(Fake("p", [boom, boom, GOOD]))
     call(REQUEST, PlanOut)
     assert tracer.names() == ["retry", "retry"]
-    assert sleeps == [0.05, 0.1]
+    assert 0.025 <= sleeps[0] < 0.075 and 0.05 <= sleeps[1] < 0.15  # 0.05 s and 0.1 s, spread by 0.5 to 1.5
+    assert [row["backoff_s"] for row in tracer.rows] == sleeps
+
+
+def backoffs(seed="adhoc", step="t1:planner"):
+    boom = TransientProviderError("timeout")
+    call, _, sleeps = caller(Fake("p", [boom, boom, GOOD]), seed=seed)
+    call(ModelRequest(role="planner", qid="t1", step=step, question="refund?"), PlanOut)
+    return sleeps
+
+
+def test_the_spread_is_the_same_on_every_run_and_differs_between_steps_and_runs():
+    assert backoffs() == backoffs()  # what keeps reports/fault_run.jsonl byte-identical
+    assert backoffs(step="t2:planner") != backoffs()
+    assert backoffs(seed="run-other") != backoffs()
+
+
+def test_retry_after_from_the_provider_is_honoured_up_to_a_cap():
+    call, tracer, sleeps = caller(Fake("p", [TransientProviderError("HTTP 429", retry_after=20.0),
+                                             TransientProviderError("HTTP 429", retry_after=600.0), GOOD]))
+    call(REQUEST, PlanOut)
+    assert sleeps == [20.0, RETRY_AFTER_CAP_S] and RETRY_AFTER_CAP_S == 30.0
+    assert [row["backoff_s"] for row in tracer.rows] == sleeps
+
+
+def test_who_answered_is_kept_and_a_fallback_shows():
+    call, _, _ = caller(Fake("p", [GOOD]), Fake("f", [GOOD]))
+    call(REQUEST, PlanOut)
+    assert call.answered_by == "p"
+    call, _, _ = caller(Fake("p", ["no", "no", "no"]), Fake("f", [GOOD]))
+    call(REQUEST, PlanOut)
+    assert call.answered_by == "f"
+
+
+def test_max_fallbacks_stops_before_the_fallback_answers():
+    fallback = Fake("f", [GOOD, GOOD])
+    call, tracer, _ = caller(Fake("p", ["no"] * 6), fallback, budget=Budget(max_fallbacks=1))
+    call(REQUEST, PlanOut)  # the first fallback is allowed
+    with pytest.raises(BudgetExceeded) as cap:
+        call(REQUEST, PlanOut)
+    assert (cap.value.kind, cap.value.limit, cap.value.used) == ("fallbacks", 1, 2)
+    assert len(fallback.requests) == 1 and tracer.names().count("fallback") == 1
 
 
 def test_outage_falls_back_after_three_attempts():

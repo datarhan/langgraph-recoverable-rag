@@ -82,6 +82,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--crash-after-write", type=int, metavar="N")
     run.add_argument("--accept-code-change", action="store_true",
                      help="with --resume: continue although ragdemo/*.py changed since the run started")
+    run.add_argument("--max-fallbacks", type=int, metavar="N",
+                     help="stop (exit 4) before the fallback provider would take model call N+1")
     add_provider_and_caps(run, default=None)  # None: scripted for a new run, the stored one on --resume
 
     faults = add("faults", _faults, "run the batch with injected faults")
@@ -152,10 +154,13 @@ def _run(args) -> int:
         raise UsageError("--approve and --reject only make sense with --resume")
     if args.accept_code_change and not args.resume:
         raise UsageError("--accept-code-change only makes sense with --resume")
+    if args.max_fallbacks is not None and args.max_fallbacks < 0:
+        raise UsageError("--max-fallbacks must be 0 or more")
     code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume,
                      approve=_decision(args.approve), reject=_decision(args.reject),
                      require_approval=args.require_approval, crash_after=args.crash_after_write,
-                     max_steps=args.max_steps, max_cost=args.max_cost, provider_name=args.provider,
+                     max_steps=args.max_steps, max_cost=args.max_cost, max_fallbacks=args.max_fallbacks,
+                     provider_name=args.provider,
                      accept_code_change=args.accept_code_change,
                      report=_say)
     _say(f"exit {code}; trace in {args.dir / 'trace.jsonl'}")
