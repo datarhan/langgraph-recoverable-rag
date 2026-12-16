@@ -409,10 +409,15 @@ run folder is refused with exit 2.
 A signature does not show that a file is the latest one. So the records are
 chained (each signature covers the record's number and the signature of the
 record before it), and every run keeps a head next to the key, in
-`~/.ragdemo/runs/<instance>.json`: the signature of the `run.json` the run
-saved last, how many decision records it has written and the signature of the
-last one. A resume stops with exit 5 when `run.json` or a record does not
-verify, the chain is broken, or the files do not end where the head says.
+`~/.ragdemo/runs/`, in a file named after the run folder's real path: the
+run's random instance id, the signature of the `run.json` the run saved last,
+how many decision records it has written and the signature of the last one.
+The head is found from the folder being resumed, never from anything written
+in it. A resume stops with exit 5 when `run.json` names another instance than
+the folder's head (another run's signed `run.json` put in: every run of the
+same inputs has the same run id), when `run.json` or a record does not verify,
+when the chain is broken, or when the files do not end where the head says.
+Every resume saves a new signed version of `run.json` and moves the head to it.
 Every update writes the run folder first and the head second, so a crash in
 between leaves the head one step behind; that one step is accepted and the
 head is brought up to date.
@@ -421,10 +426,17 @@ What this protects: someone who can write to the run folder but cannot read
 the key file cannot approve a write, turn approval off, drop a rejection, or
 put back an older `run.json` or `decisions.jsonl`, without the resume stopping
 with exit 5. What it does not: whoever can read the key file can approve
-anything. A run is tied to the machine that holds its key and head: it cannot
-be resumed elsewhere (exit 2), and a copy of a run folder is refused once the
-original has gone on. Deleting a run folder, or its head, is not prevented,
-but nothing is written without an approval either way.
+anything. A run is tied to its folder and to the machine that holds its key
+and head: a copied or moved run folder, or the folder on another machine, finds
+no head and is refused (exit 2). An older copy of the folder put back in its
+place is refused (exit 5) once the run has been resumed after the copy was
+made. Deleting a run folder, or its head, is not prevented, but nothing is
+written without an approval either way.
+
+Heads are not cleaned up automatically. A new run in the same folder replaces
+the head of the run that was there; the head of a folder that was deleted
+stays in `~/.ragdemo/runs/` (a few hundred bytes each) until it is removed by
+hand, which is safe once its run folder is gone.
 
 **Damage is reported, not guessed at.** `trace.jsonl`, `outbox.jsonl` and
 `decisions.jsonl` only grow by one line at a time, so a crash can leave at most
@@ -457,10 +469,10 @@ Exit codes:
 | --- | --- |
 | 0 | Every question is in the outbox or was rejected. |
 | 1 | The run finished but at least one question failed (both providers gave up). `--resume` retries those. |
-| 2 | Bad arguments, a cap that is not a positive number, or a bad question file (not JSON, a missing field, an id used twice); `--dir` is a file, or its `.lock` is a folder; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code or a LangGraph library version changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version); the provider refuses the request (HTTP 401, 403 or 404: a wrong key or model name), which stops the batch with `run_failed`. |
+| 2 | Bad arguments, a cap that is not a positive number, or a bad question file (not JSON, a missing field, an id used twice); `--dir` is a file, or its `.lock` is a folder; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code or a LangGraph library version changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing (another machine or key file, or a copied or moved run folder), is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version); the provider refuses the request (HTTP 401, 403 or 404: a wrong key or model name), which stops the batch with `run_failed`. |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step, cost or fallback cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
-| 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint (a record of a type this program never writes, or one that names a type outside LangGraph's safe list), or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
+| 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` from another run (its instance is not the one the folder's head names), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint (a record of a type this program never writes, or one that names a type outside LangGraph's safe list), or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
 | 6 | A file could not be written or opened: the disk is full, read-only or failing. The batch stopped at that write, or did not start because the index would not fit; stderr has one line that says which, and whether to run the command again or `--resume`. |
 | 70 | The crash asked for with `--crash-after-write`. |
 
@@ -629,8 +641,8 @@ tests/              pytest suite; writes only under pytest's temp folders
   the Japanese length mark).
 - Approval is as safe as the key file. Whoever can read it can sign
   approvals, and `decided_by` is the OS user that ran the command, not an
-  authenticated person. A run can only be resumed on the machine that holds
-  its key and head. Deleting a run folder or a head is not prevented. A crash
+  authenticated person. A run can only be resumed in the folder it was
+  started in, on the machine that holds its key and head. Deleting a run folder or a head is not prevented. A crash
   can leave the head one record behind, so the record written just before a
   crash can be removed unnoticed; that record was never acted on, so removing
   it can only make a write wait again.

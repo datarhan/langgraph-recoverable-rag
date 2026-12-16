@@ -12,7 +12,7 @@ bytes from os.urandom, in a folder with mode 0700 and a file with mode 0600. It 
 (exit 2) when the file or its folder is a symlink, is not owned by the user running the
 program, can be read or written by group or others, or lies inside the run folder.
 
-Next to the key, in the folder `runs`, every run keeps its head (runhead.py). The same
+Next to the key, in the folder `runs`, every run folder has its head (runhead.py). The same
 rules apply to that folder and to every head in it.
 """
 import hashlib

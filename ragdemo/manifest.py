@@ -152,7 +152,7 @@ def verify(folder: Path, stored: dict, key: bytes, key_path: Path) -> SignedRun:
                          "Nothing was changed; start a new run in another --dir.")
     if set(stored) != FIELDS:
         raise DamagedRun(f"{path} is not a run description of this version of ragdemo. Nothing was changed.")
-    head = RunHead.load(key_path, stored, path)
+    head = RunHead.load(key_path, stored, path, folder)
     return SignedRun(stored["run_id"], stored["instance"], key, Path(key_path), head)
 
 

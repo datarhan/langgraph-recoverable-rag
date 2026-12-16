@@ -112,6 +112,9 @@ def _run_locked(folder: Path, questions, resume, approve, reject, require_approv
     tracer = progress["tracer"] = FileTracer(folder / "trace.jsonl")
     if accepted:
         tracer.emit("code_change_accepted", **accepted)
+    if resume:
+        # A new signed version of run.json at every resume moves the head on, so an older copy
+        # of the folder put back in its place is refused from now on (runhead.py).
         stored = manifest.save(folder, stored, run)
     done_steps = {e["step"] for e in read_trace(folder / "trace.jsonl") if e["event"] == "step_done"}
     if wrap_provider:

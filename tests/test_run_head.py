@@ -27,7 +27,8 @@ OK, USAGE, PAUSED, DAMAGED = 0, 2, 3, 5
 
 
 def head_path(folder):
-    return key_file().parent / "runs" / f"{json.loads((folder / 'run.json').read_text())['instance']}.json"
+    from ragdemo.runhead import head_file
+    return head_file(key_file(), folder)
 
 
 def head(folder):
@@ -146,13 +147,13 @@ def test_a_head_more_than_one_step_behind_is_refused(cli, paused):
     assert proc.returncode == DAMAGED and "holds 32 records, but this run wrote 30" in proc.stderr
 
 
-def test_a_copy_of_a_run_folder_is_refused_once_the_original_has_gone_on(cli, paused, tmp_path):
+def test_a_copy_of_a_paused_run_folder_is_refused_even_before_the_original_goes_on(cli, paused, tmp_path):
     copy = tmp_path / "copy"
     shutil.copytree(paused, copy)
-    assert cli("run", "--dir", paused, "--resume", "--approve").returncode == OK
     proc = cli("run", "--dir", copy, "--resume", "--approve")
-    assert proc.returncode == DAMAGED and "records were removed from its end" in proc.stderr
+    assert proc.returncode == USAGE and "only be resumed in the folder it was started in" in proc.stderr
     assert rows(copy) == []
+    assert cli("run", "--dir", paused, "--resume", "--approve").returncode == OK
 
 
 def test_a_run_whose_head_is_not_on_this_machine_is_refused_with_a_clear_message(paused, tmp_path):

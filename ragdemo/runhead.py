@@ -4,16 +4,20 @@ run.json and decisions.jsonl are signed (manifest.py, decisions.py), so nobody w
 key can change what they say. A signature does not show that a file is the latest one,
 though: an older signed run.json, or decisions.jsonl with its last records cut off (a
 rejection, say), still verifies. So every run keeps a head outside the run folder, at
-<key folder>/runs/<instance>.json:
+<key folder>/runs/<first 32 hex of SHA-256 of the folder's real path>.json:
 
-    {"v": 1, "run_id": "run-...", "instance": "<32 hex>", "folder": "/where/it/started",
+    {"v": 2, "run_id": "run-...", "instance": "<32 hex>", "folder": "/where/it/started",
      "run_json_mac": "<MAC of the run.json saved last>", "decisions": 61,
      "last_decision_mac": "<MAC of record 61>"}
 
+The head is found from the folder being resumed, never from anything written in it.
 `instance` is random, made when the run starts and stored in run.json. It tells apart two
-runs started with the same inputs, which share run_id. A resume refuses (exit 5) when
-run.json is not the version the head names, or decisions.jsonl does not end where the head
-says.
+runs started with the same inputs, which share run_id and thread ids. A resume refuses
+(exit 5) when run.json names another instance than the folder's head (the signed run.json
+of another run put in), when it is not the version the head names, or when
+decisions.jsonl does not end where the head says. Every resume saves a new version of
+run.json and moves the head to it, so an older copy of the folder put back in its place is
+refused once the run has been resumed after the copy was made.
 
 Each update writes the run folder first and the head second. A crash in between leaves the
 head exactly one step behind: run.json one version ahead (its previous_mac is the MAC the
@@ -22,11 +26,13 @@ head names). A resume accepts that lag, and only that, and brings the head up to
 every check has passed. If writing the head fails, the next record waits until the head has
 caught up, so the lag never grows past one step.
 
-A run is tied to the machine and the key it was started with. Resumed somewhere else, or
-with another key file, it finds no head and is refused (exit 2). A copy of a run folder on
-the same machine shares the head of the original, so the copy resumed second is refused as
-a rollback (exit 5).
+A run is tied to its folder, the machine and the key it was started with. A copied or
+moved folder, the same folder on another machine, or another key file finds no head, and
+the resume is refused (exit 2). A new run in the same folder replaces the head of the run
+that was there before. Heads of folders that were deleted stay until they are removed by
+hand; each is a few hundred bytes.
 """
+import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -35,7 +41,7 @@ from pathlib import Path
 from ragdemo.approval_key import KEY_FILE_ENV, check_private, read_private, write_private
 from ragdemo.errors import DamagedRun, UsageError
 
-VERSION = 1
+VERSION = 2
 HEADS_FOLDER = "runs"
 _FIELDS = {"v": int, "run_id": str, "instance": str, "folder": str, "run_json_mac": str, "decisions": int,
            "last_decision_mac": str}
@@ -43,8 +49,14 @@ _MAX_BYTES = 64 * 1024
 LABEL = "run head"
 
 
-def head_file(key_path: Path, instance: str) -> Path:
-    return Path(key_path).parent / HEADS_FOLDER / f"{instance}.json"
+def real_folder(folder: Path) -> str:
+    return str(Path(folder).resolve())
+
+
+def head_file(key_path: Path, folder: Path) -> Path:
+    """Where the head of the run in `folder` lives: named after the folder's real path."""
+    name = hashlib.sha256(real_folder(folder).encode()).hexdigest()[:32]
+    return Path(key_path).parent / HEADS_FOLDER / f"{name}.json"
 
 
 class RunHead:
@@ -54,24 +66,25 @@ class RunHead:
 
     @classmethod
     def create(cls, key_path: Path, stored: dict, folder: Path) -> "RunHead":
-        path = head_file(key_path, stored["instance"])
+        path = head_file(key_path, folder)
         if not os.path.lexists(path.parent):
             path.parent.mkdir(mode=0o700)
         check_private(path.parent, directory=True, label=LABEL)
         head = cls(path, {"v": VERSION, "run_id": stored["run_id"], "instance": stored["instance"],
-                          "folder": str(Path(folder).resolve()), "run_json_mac": stored["mac"],
+                          "folder": real_folder(folder), "run_json_mac": stored["mac"],
                           "decisions": 0, "last_decision_mac": ""})
         head._write()
         return head
 
     @classmethod
-    def load(cls, key_path: Path, stored: dict, run_json: Path) -> "RunHead":
-        """The head of the run described by `stored`, checked against it. Reads only."""
-        path = head_file(key_path, stored["instance"])
+    def load(cls, key_path: Path, stored: dict, run_json: Path, folder: Path) -> "RunHead":
+        """The head of the run in `folder`, checked against `stored`. Reads only."""
+        path = head_file(key_path, folder)
         if not os.path.lexists(path):
             raise UsageError(f"this run has no head at {path}. A run keeps its head next to the approval key "
-                             f"({KEY_FILE_ENV}) on the machine it was started on, and can only be resumed "
-                             "there, with that key. Start a new run in another --dir")
+                             f"({KEY_FILE_ENV}) and can only be resumed in the folder it was started in, on "
+                             "that machine, with that key: a copied or moved run folder cannot be resumed. "
+                             "Start a new run in another --dir")
         check_private(path.parent, directory=True, label=LABEL)
         check_private(path, directory=False, label=LABEL)
         data = read_private(path, LABEL, _MAX_BYTES)
@@ -83,8 +96,14 @@ class RunHead:
                 or any(type(fields[name]) is not kind for name, kind in _FIELDS.items())):
             raise DamagedRun(f"the run head {path} is not one this version of ragdemo writes. Nothing was "
                              "changed; the run cannot be checked against it")
+        if fields["folder"] != real_folder(folder):
+            raise DamagedRun(f"the run head {path} belongs to another folder ({fields['folder']}). Nothing was "
+                             "changed")
         if (fields["run_id"], fields["instance"]) != (stored["run_id"], stored["instance"]):
-            raise DamagedRun(f"the run head {path} belongs to another run. Nothing was changed")
+            raise DamagedRun(f"{run_json} belongs to another run (instance {str(stored['instance'])[:12]}...) than "
+                             f"the one started in this folder (instance {fields['instance'][:12]}...): another "
+                             "run's file was put in. It releases nothing and the run is stopped. Nothing was "
+                             "changed")
         head = cls(path, fields)
         head._check_run_json(stored, run_json)
         return head
@@ -150,6 +169,10 @@ class RunHead:
         """`stale` stays True if this fails, so the next call writes the head again."""
         write_private(self.path, (json.dumps(self.fields, indent=2) + "\n").encode())
         self.stale = False
+
+
+def has_head(key_path: Path, folder: Path) -> bool:
+    return os.path.lexists(head_file(key_path, folder))
 
 
 @dataclass(frozen=True)

@@ -248,7 +248,9 @@ def test_a_plain_run_is_signed_too(cli, monkeypatch, tmp_path):
     stored = json.loads((tmp_path / "run" / "run.json").read_text())
     key = load_key(tmp_path / "run", create=False)
     assert stored["key_id"] == key_id(key) and stored["require_approval"] is False
-    assert (tmp_path / "keys" / "runs" / f"{stored['instance']}.json").exists()
+    from ragdemo.runhead import head_file
+    head = json.loads(head_file(tmp_path / "keys" / "approval.key", tmp_path / "run").read_text())
+    assert head["instance"] == stored["instance"]
     assert cli("run", "--dir", tmp_path / "run", "--resume").returncode == OK
 
 
