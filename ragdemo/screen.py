@@ -130,21 +130,26 @@ def _without_benign_invisibles(text: str) -> str:
     """Drop the invisible characters honest text carries, so they do not flag it: soft hyphens
     (hyphenation hints, common in text pasted from web pages), a text or emoji variation
     selector right after a symbol (U+2764 U+FE0F), and a zero-width joiner between two emoji
-    (woman, ZWJ, laptop). The same characters anywhere else still count as hidden."""
-    # following[i]: the first character after position i that is not a variation selector.
-    # Built in one pass from the end, so a long run of joiners costs linear time.
-    following, after = [""] * len(text), ""
-    for index in range(len(text) - 1, -1, -1):
-        following[index] = after
-        if text[index] not in _VARIATION_SELECTORS:
-            after = text[index]
+    (woman, ZWJ, laptop). The same characters anywhere else still count as hidden.
+
+    Only the original neighbours count, never what is left after dropping: one selector directly
+    after a symbol, and one joiner directly between two emoji (the first may carry its one
+    selector). A second selector in a row, or a selector behind a soft hyphen, stays and flags."""
+    def emoji_at(index: int) -> bool:
+        return 0 <= index < len(text) and _is_emoji(text[index])
+
+    def emoji_ends_at(index: int) -> bool:  # an emoji, or an emoji with its one selector
+        if emoji_at(index):
+            return True
+        return 0 <= index < len(text) and text[index] in _VARIATION_SELECTORS and emoji_at(index - 1)
+
     kept = []
     for index, char in enumerate(text):
         if char == _SOFT_HYPHEN:
             continue
-        if char in _VARIATION_SELECTORS and kept and _is_emoji(kept[-1]):
+        if char in _VARIATION_SELECTORS and emoji_at(index - 1):
             continue
-        if char == _ZWJ and kept and _is_emoji(kept[-1]) and following[index] and _is_emoji(following[index]):
+        if char == _ZWJ and emoji_ends_at(index - 1) and emoji_at(index + 1):
             continue
         kept.append(char)
     return "".join(kept)
