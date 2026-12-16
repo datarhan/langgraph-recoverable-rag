@@ -13,8 +13,23 @@ class TransientProviderError(Exception):
     """Timeout, rate limit, 5xx: worth trying again."""
 
 
+class ProviderCallFailed(Exception):
+    """This call failed, and trying it again will not help: the fallback provider takes it."""
+
+
+class UnusableReply(Exception):
+    """The provider replied, but the reply cannot be used: it was cut off at max_tokens, or it
+    is a refusal. Handled like a reply that fails the schema: repair, then fallback. `text` is
+    whatever text came back."""
+
+    def __init__(self, problem: str, text: str = ""):
+        super().__init__(problem)
+        self.text = text
+
+
 class ProviderConfigError(Exception):
-    """The provider cannot be used at all (missing package or key)."""
+    """The provider cannot be used at all: a missing package or key, or a request the API
+    refuses for every call (a wrong key or model name). Exit 2."""
 
 
 @dataclass(frozen=True)

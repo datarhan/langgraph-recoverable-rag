@@ -13,7 +13,8 @@ from typing import Callable, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from ragdemo.budget import Budget
-from ragdemo.providers.base import ModelRequest, Provider, TransientProviderError, render_prompt
+from ragdemo.providers.base import (ModelRequest, Provider, ProviderCallFailed, TransientProviderError,
+                                    UnusableReply, render_prompt)
 
 MAX_ATTEMPTS = 3      # tries per provider call
 MAX_REPAIRS = 2       # repair requests per provider
@@ -52,11 +53,14 @@ class ModelCaller:
     def _ask_and_validate(self, provider: Provider, request: ModelRequest, schema: type[Schema]) -> Schema:
         raw = self._ask(provider, request)
         for repairs_used in range(MAX_REPAIRS + 1):
-            try:
-                return schema.model_validate(json.loads(raw))
-            except (json.JSONDecodeError, ValidationError) as error:
-                problem = _short(error)
-                self._trace("schema_reject", request, provider=provider.name, error=problem)
+            if isinstance(raw, UnusableReply):  # cut off at max_tokens, or a refusal
+                problem, raw = str(raw), raw.text
+            else:
+                try:
+                    return schema.model_validate(json.loads(raw))
+                except (json.JSONDecodeError, ValidationError) as error:
+                    problem = _short(error)
+            self._trace("schema_reject", request, provider=provider.name, error=problem)
             if repairs_used == MAX_REPAIRS:
                 break
             self._trace("repair", request, provider=provider.name, attempt=repairs_used + 1)
@@ -64,11 +68,16 @@ class ModelCaller:
                                               bad_output=raw, error=problem))
         raise _GaveUp(f"output still invalid after {MAX_REPAIRS} repairs")
 
-    def _ask(self, provider: Provider, request: ModelRequest) -> str:
+    def _ask(self, provider: Provider, request: ModelRequest) -> str | UnusableReply:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             self.budget.check()
             try:
                 raw = provider.complete(request)
+            except UnusableReply as reply:
+                self.budget.charge(render_prompt(request), reply.text)
+                return reply
+            except ProviderCallFailed as error:
+                raise _GaveUp(str(error)) from error
             except TransientProviderError as error:
                 if attempt == MAX_ATTEMPTS:
                     raise _GaveUp(f"{error} on all {MAX_ATTEMPTS} attempts") from error

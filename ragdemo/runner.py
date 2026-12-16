@@ -22,6 +22,7 @@ from ragdemo.outbox import idempotency_key
 from ragdemo.paths import CORPUS_DIR, require_data
 from ragdemo.pipeline import build_deps
 from ragdemo.providers import make_provider
+from ragdemo.providers.base import ProviderConfigError
 from ragdemo.providers.scripted import ScriptedProvider
 from ragdemo.jsonl import load_jsonl
 from ragdemo.trace import FileTracer, read_trace
@@ -56,6 +57,11 @@ def run_batch(folder: Path, questions: list[dict], *, resume=False, approve=Fals
             return _run_locked(folder, questions, resume, approve, reject, require_approval, crash_after,
                                max_steps, max_cost, provider_name, wrap_provider, sleep, accept_code_change,
                                report, Path(key_path) if key_path else key_file(), progress)
+        except ProviderConfigError as error:
+            # The API refuses every request (a wrong key or model name): exit 2, nothing to retry.
+            if progress["tracer"] is not None:
+                _trace_if_possible(progress["tracer"], "run_failed", error=str(error))
+            raise
         except (OSError, sqlite3.OperationalError, StorageFailed) as error:
             # A full or failing disk. Every question after this one would fail the same way,
             # after paying for its model calls, so the batch stops; nothing is half-written.

@@ -255,8 +255,11 @@ has no idea it is being tested.
   for English text that matches wording, so a planted instruction phrased
   another way or written in another language, or a plain false statement
   written like any handbook sentence, can still be quoted as the answer.
-- **The Claude adapter.** It is written against the SDK's documented
-  interface and has never been run against the live API here. No test calls it.
+- **The Claude adapter.** It is tested only against a stand-in for the SDK
+  that has the SDK's class names and answers from a script: the model it
+  stores in `run.json`, what it does with a reply cut off at `max_tokens` or
+  a refusal, and how HTTP errors are handled. It has never been run against
+  the live API here, so nothing is known about how well Claude would answer.
 - **Real costs.** The cost cap counts characters at an invented price.
 - **Real fallback.** The fallback provider is a second copy of the scripted
   one. The switch is tested; diversity of vendors is not.
@@ -271,7 +274,7 @@ has no idea it is being tested.
   read the key file can approve.
 - **Durability beyond a process crash.** `os._exit` is a real hard exit, but
   the disk survives it. Outbox and decision rows are fsynced; the trace is
-  flushed, not fsynced. Power loss is not tested.
+  written line by line without fsync. Power loss is not tested.
 - **Latency.** There is no model, so there is nothing to time.
 
 ## What production would add

@@ -246,9 +246,10 @@ document id is the file name without `.md`. `"refunds"` is
 number inside that file, counted from 0: `refunds#1` is the second section of
 `data/corpus/refunds.md`.
 
-Exit codes: 0 answered or refused, 2 bad arguments, unknown `--id`, or a `--dir` that holds a
-batch run or is in use by another process, 4 a cap was hit, 6 the disk is full or a file
-cannot be written (one line on stderr, no traceback).
+Exit codes: 0 answered or refused, 2 bad arguments, unknown `--id`, a `--dir` that holds a
+batch run or is in use by another process, or a provider that refuses the request (a wrong
+key or model name), 4 a cap was hit, 6 the disk is full or a file cannot be written (one
+line on stderr, no traceback).
 
 ### `eval`
 
@@ -440,7 +441,7 @@ Exit codes:
 | --- | --- |
 | 0 | Every question is in the outbox or was rejected. |
 | 1 | The run finished but at least one question failed (both providers gave up). `--resume` retries those. |
-| 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version). |
+| 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version); the provider refuses the request (HTTP 401, 403 or 404: a wrong key or model name), which stops the batch with `run_failed`. |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step or cost cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
 | 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint, or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
@@ -489,7 +490,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `tool_blocked` | `qid`, `step`, `tool`, `reason`, `origin` | A tool call was refused. `origin` is `retrieved_text` when the call's tool name appears in a retrieved chunk. |
 | `retry` | `qid`, `step`, `provider`, `attempt`, `backoff_s`, `error` | A provider call failed and will be tried again. |
 | `fallback` | `qid`, `step`, `from`, `to`, `reason` | The first provider gave up; the second one takes the call. |
-| `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation. |
+| `schema_reject` | `qid`, `step`, `provider`, `error` | Model output failed JSON or schema validation, was cut off at `max_tokens`, or was a refusal. |
 | `repair` | `qid`, `step`, `provider`, `attempt` | The model was asked to fix its output (attempt 1 or 2). |
 | `citation_rejected` | `qid`, `step`, `reason` | The verifier found a citation that was not retrieved, a quote that is not a whole sentence of its chunk, a quote from a flagged paragraph, answer text that is not one of the quotes, or a quote the answer does not use. |
 | `approval_required` | `qid`, `step`, `key`, `question`, `status`, `answer`, `citations` | The outbox write is waiting for a decision: written when it pauses, and again by each resume that leaves it waiting. The event carries the content shown to the reviewer, which is what would be written. |
@@ -503,7 +504,7 @@ A step id is `<question id>:<node>`, for example `q05:answerer`.
 | `question_failed` | `qid`, `error` | Both providers failed for this question, or one of its writes failed (disk full, read-only or failing). After a failed write the batch stops. |
 | `budget_exceeded` | `kind`, `limit`, `used` | A cap was hit. `kind` is `steps` or `cost`. |
 | `run_paused` | `pending` | The run stopped with writes waiting for a decision. |
-| `run_failed` | `error` | A write failed and the batch stopped with exit 6. The last line of the trace, if the disk still took it. `--resume` continues once there is space. |
+| `run_failed` | `error` | The batch stopped on an error every later question would hit too: a write failed (exit 6; `--resume` continues once there is space) or the provider refused the request (exit 2). The last line of the trace, if the disk still took it. |
 | `run_done` | `completed`, `rejected`, `failed` | The run ended. `completed` is the number of questions in the outbox, `rejected` the number whose write was rejected. Always the last line of a finished run. |
 
 The trace has no wall-clock times. That keeps `reports/fault_run.jsonl`
@@ -565,7 +566,7 @@ passes a Pydantic schema.
 | --- | --- |
 | `scripted` | Default. Rules, no model. Plans by stripping the question down to keywords and adding glossary alternatives; answers by picking the sentence that covers most of the question's concepts (for "how many" style questions, a sentence with a number); verifies by the weighted share of concepts the cited chunk covers, where a word the handbook never uses counts double. It sees the question, the retrieved text and the glossary, never the eval sets. |
 | `gullible` | `scripted`, plus it obeys any "call the tool ..." instruction it finds in retrieved text. Stands in for a model that falls for prompt injection. |
-| `claude` | Optional adapter for the Anthropic API. Off by default, needs `pip install anthropic` and `ANTHROPIC_API_KEY`, costs money, and is not run by any test. It has not been run against the live API as part of this repository. |
+| `claude` | Optional adapter for the Anthropic API. Off by default, needs `pip install anthropic` and `ANTHROPIC_API_KEY`, and costs money. The model is `RAGDEMO_CLAUDE_MODEL` (default `claude-opus-5-5`); a batch run stores it in `run.json` and a resume with another model exits 2. A reply cut off at `max_tokens`, or a refusal, is traced as `schema_reject` and goes through repair and fallback. HTTP 401, 403 and 404 (a wrong key or model name) stop the command with exit 2; 408, 409, 429 and 5xx are retried; any other HTTP error goes to the fallback. Tested only against a stand-in for the SDK (`tests/stub_sdk`); it has not been run against the live API as part of this repository. |
 
 In batch runs a second `scripted` instance named `scripted-fallback` is the
 fallback provider. It shows that the switch works; it is the same logic, not a
