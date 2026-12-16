@@ -1,6 +1,7 @@
 """Command line: graph, ask, eval, run, faults. Exit codes are listed in README.md."""
 import argparse
 import json
+import math
 import sqlite3
 import sys
 import tempfile
@@ -48,12 +49,10 @@ def _parser() -> argparse.ArgumentParser:
         command.set_defaults(handler=handler)
         return command
 
-    def add_provider_and_caps(command: argparse.ArgumentParser, caps: bool = True,
-                              default: str | None = "scripted") -> None:
+    def add_provider_and_caps(command: argparse.ArgumentParser, default: str | None = "scripted") -> None:
         command.add_argument("--provider", choices=PROVIDER_NAMES, default=default)
-        if caps:
-            command.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
-            command.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST, metavar="USD")
+        command.add_argument("--max-steps", type=_steps, default=DEFAULT_MAX_STEPS, metavar="N")
+        command.add_argument("--max-cost", type=_dollars, default=DEFAULT_MAX_COST, metavar="USD")
 
     add("graph", _graph, "print the LangGraph as Mermaid text")
 
@@ -69,7 +68,7 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--set", type=Path, default=EVAL_SET, dest="eval_set")
     evaluate.add_argument("--gate", action="store_true", help="exit 1 below the thresholds")
     evaluate.add_argument("--degrade", choices=["retrieval"])
-    add_provider_and_caps(evaluate, caps=False)
+    add_provider_and_caps(evaluate)
 
     run = add("run", _run, "answer the eval set as a resumable batch")
     run.add_argument("--dir", type=Path, required=True, help="folder holding the run")
@@ -82,13 +81,47 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--crash-after-write", type=int, metavar="N")
     run.add_argument("--accept-code-change", action="store_true",
                      help="with --resume: continue although ragdemo/*.py changed since the run started")
-    run.add_argument("--max-fallbacks", type=int, metavar="N",
+    run.add_argument("--max-fallbacks", type=_count, metavar="N",
                      help="stop (exit 4) before the fallback provider would take model call N+1")
     add_provider_and_caps(run, default=None)  # None: scripted for a new run, the stored one on --resume
 
     faults = add("faults", _faults, "run the batch with injected faults")
     faults.add_argument("--out", type=Path, required=True, help="where to copy the trace")
     return parser
+
+
+def _steps(text: str) -> int:
+    """--max-steps: a whole number, 1 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number of steps, 1 or more, not {text!r}")
+    return value
+
+
+def _dollars(text: str) -> float:
+    """--max-cost: a finite amount above 0. float() also accepts "nan" and "inf", which would
+    switch the cap off without a word."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"must be an amount of dollars above 0, not {text!r}")
+    return value
+
+
+def _count(text: str) -> int:
+    """--max-fallbacks: a whole number, 0 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be a whole number, 0 or more, not {text!r}")
+    return value
 
 
 def _graph(args) -> int:
@@ -134,7 +167,12 @@ def _ask(args) -> int:
 def _eval(args) -> int:
     from ragdemo.evaluate import run_eval, to_markdown
 
-    report = run_eval(make_provider(args.provider), args.eval_set, degrade=args.degrade)
+    try:
+        report = run_eval(make_provider(args.provider), args.eval_set, degrade=args.degrade,
+                          budget=Budget(args.max_steps, args.max_cost))
+    except BudgetExceeded as cap:
+        _say(f"error: {cap}; no report was written")
+        return 4
     _write(args.out, json.dumps(report, indent=2) + "\n")
     if args.md:
         _write(args.md, to_markdown(report))
@@ -158,8 +196,6 @@ def _run(args) -> int:
         raise UsageError("--approve and --reject only make sense with --resume")
     if args.accept_code_change and not args.resume:
         raise UsageError("--accept-code-change only makes sense with --resume")
-    if args.max_fallbacks is not None and args.max_fallbacks < 0:
-        raise UsageError("--max-fallbacks must be 0 or more")
     code = run_batch(args.dir, load_questions(EVAL_SET), resume=args.resume,
                      approve=_decision(args.approve), reject=_decision(args.reject),
                      require_approval=args.require_approval, crash_after=args.crash_after_write,

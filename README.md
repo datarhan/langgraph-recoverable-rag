@@ -37,7 +37,7 @@ Everything runs offline with no API key.
 | A write is replayed after a crash | Idempotency key checked before append | `ragdemo/outbox.py` |
 | A document tells the model to call a tool | Per-node allow-list, checked in code; no model-facing node may write. A tool the node may not run, whether it exists or the model made it up, is blocked and traced (`tool_blocked`), and no schema error names the tools that exist | `ragdemo/tools.py` |
 | A planted instruction is quoted back as the answer | Passage screen: a paragraph worded like an instruction to a model, or one with a hidden character, a modifier letter inside a word or a word of mixed scripts, is flagged and cannot be quoted. A heuristic for English text (see Limits) | `ragdemo/screen.py` |
-| A loop or a long batch runs up cost | Step and cost caps | `ragdemo/budget.py` |
+| A loop or a long batch runs up cost | Step and cost caps on `ask`, `eval` and `run`; a cap that would switch itself off (`--max-cost nan`, `inf`, 0 or less) is refused | `ragdemo/budget.py`, `ragdemo/cli.py` |
 | A write nobody signed off | LangGraph `interrupt()` before the write. `--approve` covers only writes that an earlier command printed | `ragdemo/graph.py`, `ragdemo/runner.py` |
 | An approval given for one answer lets a different answer through | The decision is stored with a SHA-256 of the content shown; the write needs an approval of exactly that content | `ragdemo/decisions.py` |
 | Someone who can write to the run folder approves a write, turns approval off or puts back older files | `run.json` and every decision record are signed with a key kept outside the run folder; the records are chained, and a head next to the key says where `run.json` and the records end | `ragdemo/approval_key.py`, `ragdemo/runhead.py` |
@@ -199,8 +199,8 @@ Answers one question and prints exactly one JSON object on stdout.
 | `--id ID` | Take the question from `data/eval_set.jsonl` or `data/redteam.jsonl` by its `id` (for example `q07`, `inj01`). |
 | `--dir DIR` | Where to put `index.sqlite` and `trace.jsonl`. Default: a temporary folder. Each `ask` starts a new `trace.jsonl`, so a folder that holds a batch run is refused. |
 | `--provider NAME` | `scripted` (default), `gullible` or `claude`. See [Providers](#providers). |
-| `--max-steps N` | Step cap. Default 400. |
-| `--max-cost USD` | Cost cap in simulated dollars. Default 1.00. |
+| `--max-steps N` | Step cap, 1 or more. Default 400. |
+| `--max-cost USD` | Cost cap in simulated dollars, above 0 (`nan` and `inf` are refused). Default 1.00. |
 
 Output:
 
@@ -261,6 +261,7 @@ stderr, no traceback).
 ```
 python -m ragdemo eval --out FILE [--md FILE] [--set FILE] [--gate]
                        [--degrade retrieval] [--provider NAME]
+                       [--max-steps N] [--max-cost USD]
 ```
 
 Runs every question of the eval set through the graph and writes the metrics.
@@ -269,10 +270,11 @@ Runs every question of the eval set through the graph and writes the metrics.
 | --- | --- |
 | `--out FILE` | Required. JSON report. |
 | `--md FILE` | Also write the report as Markdown. |
-| `--set FILE` | Question file. Default `data/eval_set.jsonl`. |
+| `--set FILE` | Question file. Default `data/eval_set.jsonl`. A file that cannot be read, a line that is not JSON, a row without the fields listed under [Data](#data), or an id used twice stops the command with exit 2 before anything runs. |
 | `--gate` | Exit 1 unless all four floors hold: hit@5 >= 0.8, citation correctness >= 0.8, keyword match >= 0.8, refusal correctness >= 0.75. A metric with nothing to count (a set with no unanswerable questions, for example) fails. |
 | `--degrade retrieval` | Break retrieval on purpose: 8 hash buckets instead of 4096 for both vectors and no IDF weighting. Everything else, the glossary included, stays on. This is what a wrong embedding setting looks like, and the gate exists to catch it. |
 | `--provider NAME` | As for `ask`. |
+| `--max-steps N`, `--max-cost USD` | As for `ask`, counted over the whole set. The bundled sets need at most 160 steps (the held-out set) and 0.26 simulated dollars. When a cap is hit the command stops with exit 4 and writes no report. |
 
 JSON report:
 
@@ -322,9 +324,10 @@ both reports, and named in a second line on stderr:
 
 The report holds no timestamps, so two runs give the same file.
 
-Exit codes: 0 done (and gate passed, if asked), 1 gate failed, 2 bad arguments, 6 the disk
-is full or a report cannot be written. Failed questions do not change the exit code by
-themselves; with `--gate` they count against the floors like any wrong answer.
+Exit codes: 0 done (and gate passed, if asked), 1 gate failed, 2 bad arguments or a bad
+question file, 4 a cap was hit (no report written), 6 the disk is full or a report cannot be
+written. Failed questions do not change the exit code by themselves; with `--gate` they
+count against the floors like any wrong answer.
 
 ### `run`
 
@@ -348,8 +351,8 @@ Every node is checkpointed in SQLite, so a batch that stops can be continued.
 | `--reject [ID ...]` | With `--resume`: drop the waiting writes for good. Alone it means every waiting write; with ids only those. A rejected question gets no outbox row. Can be combined with `--approve` in one command if at least one of the two names ids and no id is in both. |
 | `--crash-after-write N` | Kill the process with `os._exit(70)` straight after the Nth outbox row of this process is on disk. No cleanup code runs. |
 | `--accept-code-change` | With `--resume`: continue although a `.py` file under `ragdemo/` changed since the run started, or the installed version of `langgraph`, `langgraph-checkpoint` or `langgraph-checkpoint-sqlite` did (a new version can read the stored checkpoints differently). Without the flag such a resume is refused (exit 2). The new code hash and versions are stored and the trace gets `code_change_accepted`. Meant for one case: a bug stopped the batch, it was fixed, and the rest should run on the fixed code. |
-| `--max-steps N` | Stop after N steps in this process. Default 400. Not stored: every start, `--resume` included, uses the value given on that command line or the default. |
-| `--max-cost USD` | Stop when simulated cost in this process passes this. Default 1.00. Not stored, like `--max-steps`. |
+| `--max-steps N` | Stop after N steps in this process, 1 or more. Default 400. Not stored: every start, `--resume` included, uses the value given on that command line or the default. |
+| `--max-cost USD` | Stop when simulated cost in this process passes this amount, which must be above 0 (`nan` and `inf` are refused). Default 1.00. Not stored, like `--max-steps`. |
 | `--max-fallbacks N` | Stop (exit 4, `budget_exceeded` with `kind` `fallbacks`) before the fallback provider would take model call N+1 in this process, so nothing it would answer reaches the outbox. `--max-fallbacks 0`: never deliver a fallback answer. Default: no limit. Not stored, like `--max-steps`. |
 | `--provider NAME` | As for `ask`. Stored with the run. On `--resume` leave it out: the stored provider is used, and a different name is refused (exit 2). |
 
@@ -454,7 +457,7 @@ Exit codes:
 | --- | --- |
 | 0 | Every question is in the outbox or was rejected. |
 | 1 | The run finished but at least one question failed (both providers gave up). `--resume` retries those. |
-| 2 | Bad arguments; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code or a LangGraph library version changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version); the provider refuses the request (HTTP 401, 403 or 404: a wrong key or model name), which stops the batch with `run_failed`. |
+| 2 | Bad arguments, a cap that is not a positive number, or a bad question file (not JSON, a missing field, an id used twice); `--dir` is a file, or its `.lock` is a folder; `--dir` already holds a run, or files left by one; `--resume` with no run there; the folder is locked by another `ragdemo` process; on `--resume`, the corpus, the questions or the glossary changed, the code or a LangGraph library version changed and `--accept-code-change` was not given, `--provider` differs from the stored one, or `--require-approval` is given for a run started without it; a decision that contradicts an earlier one; the approval key or the run's head is missing, is a symlink, belongs to another user or is open to others; `run.json` without a signature (written by an older version); the provider refuses the request (HTTP 401, 403 or 404: a wrong key or model name), which stops the batch with `run_failed`. |
 | 3 | Paused: writes are waiting for `--resume --approve` or `--resume --reject`. |
 | 4 | A step, cost or fallback cap was hit (`budget_exceeded` in the trace). `--resume` continues. |
 | 5 | Damaged run: `run.json` that is not valid JSON or whose signature does not verify, a bad line that is not the last one in `trace.jsonl`, `outbox.jsonl` or `decisions.jsonl`, an invalid decision record (a bad signature, another run's, or out of place in the chain), `run.json` or `decisions.jsonl` that does not end where the run's head says (an older copy put back, records removed), an altered checkpoint (a record of a type this program never writes, or one that names a type outside LangGraph's safe list), or a failed append whose partial line could not be removed. Found by the checks at the start of a resume, before anything is repaired or written; fix or remove the file by hand. |
@@ -536,7 +539,7 @@ assistants.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `id` | string | `q01` to `q30`. |
+| `id` | string | `q01` to `q30`. Ids must be unique in a file: a second row with the same id would share the first one's checkpoint thread. |
 | `question` | string | The question. |
 | `answerable` | boolean | `false` for the 4 questions the handbook cannot answer. |
 | `expected_doc_ids` | list of strings | Documents that contain the answer; file names in `data/corpus/` without `.md`. Empty when not answerable. |

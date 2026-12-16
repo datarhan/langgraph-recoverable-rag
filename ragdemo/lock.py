@@ -24,7 +24,13 @@ class FolderBusy(UsageError):
 def folder_lock(folder: Path):
     """Hold the lock on `folder`, or raise FolderBusy at once if another process has it."""
     folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, NotADirectoryError):
+        raise UsageError(f"--dir {folder} is not a folder: a file is in the way") from None
+    if (folder / LOCK_NAME).is_dir():
+        raise UsageError(f"{folder / LOCK_NAME} is a folder, but ragdemo keeps its lock file under that name. "
+                         "Remove it, or use another --dir")
     with open(folder / LOCK_NAME, "a+") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)

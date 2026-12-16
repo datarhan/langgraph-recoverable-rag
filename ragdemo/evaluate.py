@@ -3,6 +3,8 @@ import json
 import tempfile
 from pathlib import Path
 
+from ragdemo.budget import Budget
+from ragdemo.errors import UsageError
 from ragdemo.paths import ROOT
 from ragdemo.pipeline import answer_question, build_deps
 
@@ -17,7 +19,41 @@ K = 5
 
 
 def load_questions(path: Path) -> list[dict]:
-    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    """The question file, one JSON object per line. A file that cannot be read, a line that is
+    not an object with a string "id" and "question", and an id used twice are usage errors
+    (exit 2). A second row with the same id would share the first one's thread and vanish."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise UsageError(f"cannot read the question file {path} ({getattr(error, 'strerror', None) or error})") from None
+    rows, line_of = [], {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as error:
+            raise UsageError(f"line {number} of {path} is not valid JSON ({error})") from None
+        if not (isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
+                and isinstance(row.get("question"), str)):
+            raise UsageError(f'line {number} of {path} is not a question: it needs a string "id" and "question"')
+        if row["id"] in line_of:
+            raise UsageError(f"question id {row['id']} is used twice in {path}, on lines {line_of[row['id']]} "
+                             f"and {number}; ids must be unique")
+        line_of[row["id"]] = number
+        rows.append(row)
+    return rows
+
+
+def _require_scoring_fields(rows: list[dict], path: Path) -> None:
+    for row in rows:
+        if not isinstance(row.get("answerable"), bool):
+            raise UsageError(f'question {row["id"]} in {path} needs "answerable": true or false')
+        if row["answerable"] and not (isinstance(row.get("expected_doc_ids"), list)
+                                      and isinstance(row.get("keywords"), list)):
+            raise UsageError(f'question {row["id"]} in {path} is answerable, so it needs '
+                             '"expected_doc_ids" and "keywords" lists')
 
 
 def score_question(row: dict, result: dict) -> dict:
@@ -40,11 +76,13 @@ def score_question(row: dict, result: dict) -> dict:
     return scored
 
 
-def run_eval(provider, eval_set: Path, degrade: str | None = None) -> dict:
-    """Return the report dict. The index lives in a temporary folder that is removed after."""
+def run_eval(provider, eval_set: Path, degrade: str | None = None, budget: Budget | None = None) -> dict:
+    """Return the report dict. The index lives in a temporary folder that is removed after.
+    `budget` holds the caps; BudgetExceeded leaves before any report exists."""
     rows = load_questions(eval_set)
+    _require_scoring_fields(rows, eval_set)
     with tempfile.TemporaryDirectory(prefix="ragdemo-eval-") as workdir:
-        deps = build_deps(Path(workdir), provider, degrade=degrade)
+        deps = build_deps(Path(workdir), provider, degrade=degrade, budget=budget)
         scored = [score_question(row, answer_question(deps, row["id"], row["question"])) for row in rows]
 
     answerable = [s for s in scored if s["answerable"]]
